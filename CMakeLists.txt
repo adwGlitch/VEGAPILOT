@@ -87,6 +87,18 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_estimator PUBLIC vegapilot_core vegapilot_drivers vegapilot_sensors)
     target_compile_definitions(vegapilot_estimator PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
+    # M2-B4.1 Portable C99 cascaded rate & attitude controllers
+    add_library(vegapilot_control STATIC
+        firmware/control/vp_pid.c
+        firmware/control/vp_rate_ctl.c
+        firmware/control/vp_att_ctl.c
+    )
+    target_include_directories(vegapilot_control PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/control
+    )
+    target_link_libraries(vegapilot_control PUBLIC vegapilot_core vegapilot_sensors vegapilot_estimator)
+    target_compile_definitions(vegapilot_control PUBLIC VEGAPILOT_DESKTOP_SIL=1)
+
     # Simulation shared library (.dll on Windows) for Python ctypes SIL & GCS tests
     add_library(vegapilot_sil SHARED
         firmware/core/vp_sil_api.c
@@ -106,10 +118,11 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_sensor_processing
         test_estimator
         test_nav_estimator
+        test_control
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
-        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator)
+        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator vegapilot_control)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
