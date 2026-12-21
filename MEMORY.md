@@ -10,9 +10,16 @@
 
 1. **Target MCU (ARIES v3 / THEJAS32 / VEGA ET1031):**
    - 32-bit RISC-V `RV32IM` @ 100 MHz, `-mabi=ilp32`, **NO hardware FPU** (soft-float).
-   - **256 KB internal SRAM** (`0x00200000`, ~250 KB usable via XMODEM) holds **all** `.text`, `.rodata`, `.data`, `.bss`, stack, and heap (`link.lds` / `link1.lds`). 2 MB external SPI Flash stores boot image.
+   - **256 KB internal SRAM** (`0x0020_0000`–`0x0023_FFFF`) holds **all** `.text`, `.rodata`, `.data`, `.bss`, stack, and heap (`link.lds` / `link1.lds`); SPI3 Flash bootloader loads **initial `250 KB`** (`THEJAS32_Datasheet.pdf` §2.2.5). 2 MB external SPI3 Flash (`U5`) stores boot image.
+   - **Verified ARIES v3.0 Hardware Caveats:**
+     - **ONLY 2 external UARTs (`UART1`, `UART2`)** (`UART0` wired to `CP2102N` USB-C `J6`). GNSS + Telemetry Radio fill both UARTs -> RC Rx protocol (PPM vs shared MAVLink vs SBUS) is a critical bus risk.
+     - **NO DMA and NO Hardware Watchdog** documented in `THEJAS32_Datasheet.pdf`.
+     - **NO exposed JTAG header** on ARIES v3.0 (JTAG pins `21–23, 28–30` tied to GND via `1K` or NC).
+     - **`GPIO25–31` (`J9`)** are sampled at reset to configure `UART0` boot baud rate — do NOT strap/load with external active circuits.
+     - **`I2C2` (`0x1000_1000`)** is reserved internally for on-board I2C ADC `U9` (BSP `wiring_analog.cpp` accesses `ADS1015`, not named in board datasheet).
+     - **BSP License Trap:** `riscv-vega/vega-bsp` `libraries/SPI/src/SPI.cpp` and `Wire.cpp` carry **GPL-3.0** headers — NEVER copy them; write original clean-room C99 drivers from datasheet specs.
    - **Firmware static budget:** Strictly `<= 180 KB` (`<= 128 KB` code + `<= 48 KB` static data).
-   - **Hardware NOT in hand yet** (awarded to Top 100 teams in Phase 2B). Keep `hal_aries_v3` stubbed/unimplemented until verified against official hardware/SDK.
+   - **Hardware NOT in hand yet** (awarded to Top 100 teams in Phase 2B). Keep `hal_aries_v3` stubbed/unimplemented and concrete IMU/Baro/RC IC drivers deferred until verified.
    - **BSP Gotcha:** `riscv-vega/vega-bsp` `Servo.cpp` uses blocking `delayMicroseconds(5000)` at 50 Hz — never use it; write non-blocking 400 Hz PWM HAL in Phase 7.
 2. **Host Workstation Constraints:**
    - Windows 10 Home x64, Intel Core i3-1005G1 (2C/4T @ 1.20 GHz), **3.8 GB RAM**, 61.77 GB free disk.

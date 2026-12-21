@@ -1,0 +1,39 @@
+
+--- PAGE 1 ---
+ 
+ 
+ 
+                                                                                 
+        
+     
+                                                                                                                             
+POWER 
+GROUND 
+( Default : UART Boot    
+Jumper connected : 
+External SPI Flash Boot)  
+ 
+                                                                               
+                
+   
+                                                                                                                                                       
+UART 
+I2C 
+GPIO 
+ANALOG 
+  LEGEND
+ 
+ SPIPWM 
+CONTROL NOT CONNECTED
+LEGEND  
+          
+SPI  
+NOT CONNECTED  
+IOREF 
+                                                                                                     
+ARIESARIESARIESARIES        V3.0V3.0V3.0V3.0
+PINOUT  DIAGRAM
+       
+                                                                                              
+    
+DIAGRAM  
