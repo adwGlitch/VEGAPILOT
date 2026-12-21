@@ -403,3 +403,141 @@ export async function apiGetDiagnostics(): Promise<DiagnosticsResponse> {
 export async function apiGetVehicleConfig(): Promise<VehicleConfigResponse> {
   return requestJson<VehicleConfigResponse>('/config/vehicle');
 }
+
+/* Phase 6 MAVLink v2 & .tlog Recording / Read-Only Replay API */
+export interface MavlinkStatusResponse {
+  available: boolean;
+  protocol_version?: number;
+  dialect?: string;
+  signed_packet_policy?: string;
+  link_state: string;
+  gcs_heartbeat_seen?: boolean;
+  mission_proto_state?: string;
+  last_mission_ack?: number;
+  has_committed_mission?: boolean;
+  committed_mission_id?: number;
+  committed_waypoint_count?: number;
+  rx_ring_used?: number;
+  rx_ring_overflow?: number;
+  tx_ring_used?: number;
+  tx_ring_overflow?: number;
+  rx_ok?: number;
+  rx_crc_err?: number;
+  rx_unknown_id?: number;
+  rx_signed_dropped?: number;
+  rx_seq_gaps?: number;
+  tx_ok?: number;
+  tlog_recording: boolean;
+  tlog_filename: string | null;
+}
+
+export interface MavlinkMissionUploadResponse {
+  mission_id: string;
+  supported: boolean;
+  accepted: boolean;
+  ack_code: number;
+  ack_name: string;
+  uploaded_count: number;
+  readback_verified: boolean;
+  readback_waypoints: Array<Record<string, unknown>>;
+  diff_notes: string[];
+  firmware_execution_activated: boolean;
+  note: string;
+}
+
+export interface TlogReplayStatus {
+  read_only: true;
+  isolated_from_live_tx: true;
+  state: 'IDLE' | 'PLAYING' | 'PAUSED' | 'ENDED';
+  filename: string | null;
+  index: number;
+  total_records: number;
+  parse_stats: Record<string, number>;
+  current_record: {
+    timestamp_us: number;
+    msgid: number;
+    msg_type: string;
+    fields: Record<string, unknown>;
+  } | null;
+}
+
+export async function apiGetMavlinkStatus(): Promise<MavlinkStatusResponse> {
+  return requestJson<MavlinkStatusResponse>('/mavlink/status');
+}
+
+export async function apiSendMavlinkHeartbeat(): Promise<{
+  sent_bytes: number;
+  frames_handled: number;
+  stats: Record<string, unknown>;
+}> {
+  return requestJson('/mavlink/heartbeat', { method: 'POST' });
+}
+
+export async function apiUploadMissionMavlink(
+  missionId: string
+): Promise<MavlinkMissionUploadResponse> {
+  const res = await fetch(
+    `${API_BASE}/mavlink/missions/${encodeURIComponent(missionId)}/upload`,
+    { method: 'POST' }
+  );
+  const parsed = await safeParseJson(res);
+  if (res.status === 200 || res.status === 422) {
+    return parsed as MavlinkMissionUploadResponse;
+  }
+  const { code, detail, supported } = extractErrorFields(res.status, res.statusText, parsed);
+  throw new ApiHttpError(res.status, detail, code, supported, parsed);
+}
+
+export async function apiReadbackMissionMavlink(): Promise<{
+  count: number;
+  waypoints: Array<Record<string, unknown>>;
+  stats: Record<string, unknown>;
+}> {
+  return requestJson('/mavlink/missions/readback');
+}
+
+export async function apiListTlogs(): Promise<{
+  recording: boolean;
+  active_filename: string | null;
+  logs: Array<Record<string, unknown>>;
+}> {
+  return requestJson('/logs/tlog');
+}
+
+export async function apiStartTlog(
+  label = 'flight'
+): Promise<{ recording: boolean; filename: string }> {
+  return requestJson('/logs/tlog/start', {
+    method: 'POST',
+    body: JSON.stringify({ label }),
+  });
+}
+
+export async function apiStopTlog(): Promise<{
+  recording: boolean;
+  meta: Record<string, unknown> | null;
+}> {
+  return requestJson('/logs/tlog/stop', { method: 'POST' });
+}
+
+export async function apiOpenTlogReplay(filename: string): Promise<TlogReplayStatus> {
+  return requestJson<TlogReplayStatus>('/logs/tlog/replay/open', {
+    method: 'POST',
+    body: JSON.stringify({ filename }),
+  });
+}
+
+export async function apiControlTlogReplay(
+  action: 'play' | 'pause' | 'resume' | 'seek' | 'step' | 'reset' | 'stop',
+  index?: number,
+  stepCount = 1
+): Promise<TlogReplayStatus> {
+  return requestJson<TlogReplayStatus>('/logs/tlog/replay/control', {
+    method: 'POST',
+    body: JSON.stringify({ action, index, step_count: stepCount }),
+  });
+}
+
+export async function apiGetTlogReplayStatus(): Promise<TlogReplayStatus> {
+  return requestJson<TlogReplayStatus>('/logs/tlog/replay/status');
+}

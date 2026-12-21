@@ -48,6 +48,8 @@ npm-debug.log*
 *.sqlite3-shm
 *.log
 *.tlog
+*.tlog.meta.json
+gcs/backend/tlogs/
 tests/simulation/reports/*.json
 tests/simulation/reports/*.csv
 

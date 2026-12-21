@@ -9,6 +9,7 @@
 #include "vp_arming.h"
 #include "vp_att_ctl.h"
 #include "vp_baro_proc.h"
+#include "vp_comm.h"
 #include "vp_gnss_proc.h"
 #include "vp_hal.h"
 #include "vp_hal_sim.h"
@@ -16,6 +17,7 @@
 #include "vp_imu_proc.h"
 #include "vp_land.h"
 #include "vp_mag_driver.h"
+#include "vp_mission.h"
 #include "vp_mixer.h"
 #include "vp_mode_manager.h"
 #include "vp_nav_est.h"
@@ -42,8 +44,14 @@ typedef struct {
     vp_flight_loop_t loop;
     vp_mode_mgr_t mode_mgr;
     vp_mode_mission_status_t mission_status;
+    vp_mission_mgr_t mission_mgr;
+    vp_comm_t comm;
     vp_rtl_mgr_t rtl;
     vp_land_ctx_t land;
+    uint32_t last_mav_hb_us;
+    uint32_t last_mav_telem_us;
+    uint32_t last_mav_sys_us;
+    bool mav_sched_init;
 
     vp_imu_sample_t imu_raw;
     vp_imu_sample_t imu_proc_sample;
@@ -207,6 +215,13 @@ int32_t vp_ap_sil_init(
     if (vp_land_init(&g_ap.land, &land_cfg) != VP_OK) {
         return (int32_t)VP_ERR_STATE;
     }
+
+    vp_mission_config_t msn_cfg = vp_mission_default_config();
+    if (vp_mission_init(&g_ap.mission_mgr, &msn_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    vp_comm_init(&g_ap.comm, 1U, 1U);
+    g_ap.mav_sched_init = false;
 
     memset(&g_ap.mission_status, 0, sizeof(g_ap.mission_status));
     g_ap.mission_status.rtl_capable = false;
@@ -490,6 +505,100 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
         vp_mixer_output_disarmed(&g_ap.motors);
     }
 
+    /* 9. Scheduled Phase 6 MAVLink v2 telemetry emitters & RX poll */
+    (void)vp_ap_sil_mav_poll(VP_COMM_MAX_FRAMES_DEFAULT);
+    if (!g_ap.mav_sched_init) {
+        g_ap.mav_sched_init = true;
+        g_ap.last_mav_hb_us = now_us;
+        g_ap.last_mav_telem_us = now_us;
+        g_ap.last_mav_sys_us = now_us;
+    }
+    if ((uint32_t)(now_us - g_ap.last_mav_hb_us) >= 1000000U) {
+        g_ap.last_mav_hb_us = now_us;
+        uint8_t sys_st = (g_ap.safety.arm_state == VP_ARM_EMERGENCY_STOP)
+                             ? VP_MAV_STATE_EMERGENCY
+                             : ((g_ap.safety.arm_state == VP_ARM_FAILSAFE_ACTIVE)
+                                    ? VP_MAV_STATE_CRITICAL
+                                    : ((g_ap.safety.arm_state == VP_ARM_ARMED)
+                                           ? VP_MAV_STATE_ACTIVE
+                                           : VP_MAV_STATE_STANDBY));
+        (void)vp_comm_send_heartbeat(
+            &g_ap.comm,
+            (uint32_t)g_ap.mode_mgr.status.active_mode,
+            g_ap.safety.arm_state == VP_ARM_ARMED,
+            sys_st
+        );
+    }
+    if ((uint32_t)(now_us - g_ap.last_mav_sys_us) >= 500000U) {
+        g_ap.last_mav_sys_us = now_us;
+        uint16_t v_mv = (g_ap.batt.valid && isfinite(g_ap.batt.voltage_v) && g_ap.batt.voltage_v >= 0.0f)
+                            ? (uint16_t)(g_ap.batt.voltage_v * 1000.0f)
+                            : 0U;
+        int16_t c_ca = (g_ap.batt.valid && isfinite(g_ap.batt.current_a))
+                           ? (int16_t)(g_ap.batt.current_a * 100.0f)
+                           : -1;
+        int8_t pct = (g_ap.batt.valid && isfinite(g_ap.batt.remaining_pct))
+                         ? (int8_t)g_ap.batt.remaining_pct
+                         : -1;
+        (void)vp_comm_send_sys_status(&g_ap.comm, 0x3FU, g_ap.imu_proc_sample.valid ? 0x3FU : 0x0U, v_mv, c_ca, pct);
+    }
+    if ((uint32_t)(now_us - g_ap.last_mav_telem_us) >= 100000U) {
+        g_ap.last_mav_telem_us = now_us;
+        uint32_t boot_ms = now_us / 1000U;
+        float deg2rad = 0.017453292519943295f;
+        (void)vp_comm_send_attitude(
+            &g_ap.comm,
+            boot_ms,
+            g_ap.attitude.roll_deg * deg2rad,
+            g_ap.attitude.pitch_deg * deg2rad,
+            g_ap.attitude.yaw_deg * deg2rad,
+            g_ap.imu_proc_sample.gyro_rps[0],
+            g_ap.imu_proc_sample.gyro_rps[1],
+            g_ap.imu_proc_sample.gyro_rps[2]
+        );
+        float est_ned[3] = {
+            g_ap.nav_state.pos_ned_m[0],
+            g_ap.nav_state.pos_ned_m[1],
+            g_ap.nav_state.pos_ned_m[2]
+        };
+        double lat_deg = g_ap.gnss_proc.origin_lat_deg +
+                         ((double)est_ned[0] / (g_ap.gnss_proc.rn_m > 1.0 ? g_ap.gnss_proc.rn_m : 6378137.0)) * 57.29577951308232;
+        double lon_deg = g_ap.gnss_proc.origin_lon_deg +
+                         ((double)est_ned[1] / (g_ap.gnss_proc.rm_cos_lat_m > 1.0 ? g_ap.gnss_proc.rm_cos_lat_m : 6378137.0)) * 57.29577951308232;
+        int32_t lat_e7 = (int32_t)llround(lat_deg * 1e7);
+        int32_t lon_e7 = (int32_t)llround(lon_deg * 1e7);
+        int32_t alt_mm = (int32_t)llround((g_ap.gnss_proc.origin_alt_m + (double)g_ap.nav_state.altitude_m) * 1000.0);
+        int32_t rel_mm = (int32_t)llround((double)g_ap.nav_state.altitude_m * 1000.0);
+        float hdg_deg = g_ap.attitude.yaw_deg;
+        if (hdg_deg < 0.0f) {
+            hdg_deg += 360.0f;
+        }
+        (void)vp_comm_send_global_position_int(
+            &g_ap.comm,
+            boot_ms,
+            lat_e7,
+            lon_e7,
+            alt_mm,
+            rel_mm,
+            (int16_t)(g_ap.nav_state.vel_ned_mps[0] * 100.0f),
+            (int16_t)(g_ap.nav_state.vel_ned_mps[1] * 100.0f),
+            (int16_t)(g_ap.nav_state.vel_ned_mps[2] * 100.0f),
+            (uint16_t)(hdg_deg * 100.0f)
+        );
+        float gs = sqrtf(g_ap.nav_state.vel_ned_mps[0] * g_ap.nav_state.vel_ned_mps[0] +
+                         g_ap.nav_state.vel_ned_mps[1] * g_ap.nav_state.vel_ned_mps[1]);
+        float avg_norm = 0.25f * (g_ap.motors.norm[0] + g_ap.motors.norm[1] +
+                                  g_ap.motors.norm[2] + g_ap.motors.norm[3]);
+        (void)vp_comm_send_vfr_hud(
+            &g_ap.comm,
+            gs,
+            g_ap.nav_state.altitude_m,
+            g_ap.nav_state.vertical_vel_mps,
+            (int16_t)hdg_deg,
+            (uint16_t)(avg_norm * 100.0f)
+        );
+    }
+
     return (int32_t)st;
 }
 
@@ -657,4 +766,98 @@ void vp_ap_sil_get_status(vp_ap_sil_status_t *out) {
     out->est_vel_ned_mps[2] = g_ap.nav_state.vel_ned_mps[2];
     out->est_alt_m = g_ap.nav_state.altitude_m;
     out->est_vvel_mps = g_ap.nav_state.vertical_vel_mps;
+}
+
+static uint8_t ap_sil_mav_cmd_cb(void *ctx, uint16_t command, const float params[7]) {
+    (void)ctx;
+    if (!g_ap.initialized) {
+        return VP_MAV_RESULT_FAILED;
+    }
+    if (command == VP_MAV_CMD_COMPONENT_ARM_DISARM) {
+        if (params[0] >= 0.5f) {
+            int32_t rc = vp_ap_sil_command_arm();
+            return (rc == (int32_t)VP_OK) ? VP_MAV_RESULT_ACCEPTED : VP_MAV_RESULT_DENIED;
+        }
+        int32_t rc = vp_ap_sil_command_disarm(params[1] > 20000.0f);
+        return (rc == (int32_t)VP_OK) ? VP_MAV_RESULT_ACCEPTED : VP_MAV_RESULT_DENIED;
+    }
+    if (command == VP_MAV_CMD_NAV_RETURN_TO_LAUNCH) {
+        int32_t rc = vp_ap_sil_command_rtl();
+        return (rc == (int32_t)VP_OK) ? VP_MAV_RESULT_ACCEPTED : VP_MAV_RESULT_DENIED;
+    }
+    if (command == VP_MAV_CMD_NAV_LAND) {
+        int32_t rc = vp_ap_sil_command_land();
+        return (rc == (int32_t)VP_OK) ? VP_MAV_RESULT_ACCEPTED : VP_MAV_RESULT_DENIED;
+    }
+    if (command == VP_MAV_CMD_DO_SET_MODE) {
+        int32_t rc = vp_ap_sil_command_mode((uint8_t)params[1]);
+        return (rc == (int32_t)VP_OK) ? VP_MAV_RESULT_ACCEPTED : VP_MAV_RESULT_DENIED;
+    }
+    return VP_MAV_RESULT_UNSUPPORTED;
+}
+
+uint32_t vp_ap_sil_mav_write_rx(const uint8_t *data, uint32_t len) {
+    if (!g_ap.initialized || data == NULL || len == 0U) {
+        return 0U;
+    }
+    return (uint32_t)vp_comm_write_rx(&g_ap.comm, data, (size_t)len);
+}
+
+uint32_t vp_ap_sil_mav_read_tx(uint8_t *out, uint32_t max_len) {
+    if (!g_ap.initialized || out == NULL || max_len == 0U) {
+        return 0U;
+    }
+    return (uint32_t)vp_comm_read_tx(&g_ap.comm, out, (size_t)max_len);
+}
+
+uint32_t vp_ap_sil_mav_poll(uint32_t max_frames) {
+    if (!g_ap.initialized) {
+        return 0U;
+    }
+    bool estop = (g_ap.safety.arm_state == VP_ARM_EMERGENCY_STOP);
+    return vp_comm_poll(
+        &g_ap.comm,
+        vp_hal_micros(),
+        max_frames,
+        estop,
+        &g_ap.mission_mgr,
+        &g_ap.gnss_proc,
+        &g_ap.mission_status,
+        ap_sil_mav_cmd_cb,
+        NULL
+    );
+}
+
+void vp_ap_sil_mav_get_stats(vp_ap_sil_mav_stats_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!g_ap.initialized) {
+        return;
+    }
+    vp_comm_stats_t st;
+    vp_comm_get_stats(&g_ap.comm, &st);
+    out->link_state = (uint8_t)st.link_state;
+    out->gcs_heartbeat_seen = st.gcs_heartbeat_seen ? 1U : 0U;
+    out->mission_proto_state = (uint8_t)st.mission.state;
+    out->last_mission_ack = st.mission.last_ack_result;
+    out->has_committed_mission = st.mission.has_committed ? 1U : 0U;
+    out->committed_mission_id = st.mission.committed_mission_id;
+    out->committed_waypoint_count = st.mission.committed_count;
+    out->last_gcs_hb_us = st.last_gcs_hb_us;
+    out->rx_ring_used = st.rx_ring_used;
+    out->rx_ring_overflow = st.rx_ring_overflow;
+    out->tx_ring_used = st.tx_ring_used;
+    out->tx_ring_overflow = st.tx_ring_overflow;
+    out->rx_ok = st.mav.rx_ok;
+    out->rx_crc_err = st.mav.rx_crc_err;
+    out->rx_unknown_id = st.mav.rx_unknown_id;
+    out->rx_signed_dropped = st.mav.rx_signed_dropped;
+    out->rx_seq_gaps = st.mav.rx_seq_gaps;
+    out->tx_ok = st.mav.tx_ok;
+    out->transfers_ok = st.mission.transfers_ok;
+    out->transfers_failed = st.mission.transfers_failed;
+    out->transfers_aborted = st.mission.transfers_aborted;
+    out->transfers_timed_out = st.mission.transfers_timed_out;
 }
