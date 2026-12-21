@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-21  
 **Active Branch:** `feature/m2-sensor-drivers` (branched from `origin/main` @ `0d89a2d`)  
-**Current Phase:** M2-B2 Attitude Estimation Foundation Complete (Local; Awaiting Next Stage Direction)  
+**Current Phase:** M2-B3 Navigation State Estimation Complete (Local; Ready for Control / Next Simulation Stage)  
 
 ---
 
@@ -12,10 +12,11 @@
 | :--- | :--- | :--- |
 | **M0 (Phase 0)** | Research, NIDAR PS3 & ARIES v3 feasibility, architecture, repo initialization | **DONE** (`main` @ `5c0e394`) |
 | **M1 (Phase 1+2)** | Windows toolchain, CMake, C99 core, `hal_sim` (fail-closed PWM auth), scheduler (`250/50/10 Hz`), Quad-X mixer, arming/failsafe state machine, `vegapilot_sil.dll`, C unit + Python integration/safety tests | **MERGED** (`origin/main` @ `0d89a2d` via PR #1, head `bb3dbf7`) |
-| **M2-A (Phase 3a)** | Primary-source ARIES v3/THEJAS32 hardware research, NIDAR sensor compatibility matrix, portable C99 driver interfaces (`firmware/include/`, `firmware/drivers/*`), sim backends & unit/fault-propagation tests | **COMPLETE (Local on `feature/m2-sensor-drivers`)** |
+| **M2-A (Phase 3a)** | Primary-source ARIES v3/THEJAS32 hardware research, NIDAR sensor compatibility matrix, portable C99 driver interfaces (`firmware/include/`, `firmware/drivers/*`), sim backends & unit/fault-propagation tests | **COMPLETE (Local on `feature/m2-sensor-drivers`, `ef61b38`)** |
 | **M2-B1 (Phase 3b)** | Portable C99 sensor processing (`firmware/sensors/`: 1st-order LPF, stationary gyro bias cal, accel validation/cal, timestamp-aware IMU pipeline + `test_sensor_processing`) | **COMPLETE (Local on `feature/m2-sensor-drivers`, `fa8ef53`)** |
-| **M2-B2 (Phase 3c)** | Portable C99 attitude estimation (`firmware/estimator/`: Hamilton quaternion math + Mahony complementary AHRS, optional mag yaw fusion, yaw authority/health reporting + `test_estimator`) | **COMPLETE (Local on `feature/m2-sensor-drivers`, unpushed)** |
-| **M2-B3 / Controls & Nav** | Baro/GNSS altitude & position fusion, cascaded PIDs (`firmware/control/`), 5-WP mission & RTL (`firmware/navigation/`, `firmware/flight_modes/`) | **PENDING (Next)** |
+| **M2-B2 (Phase 3c)** | Portable C99 attitude estimation (`firmware/estimator/`: Hamilton quaternion math + Mahony complementary AHRS, optional mag yaw fusion, yaw authority/health reporting + `test_estimator`) | **COMPLETE (Local on `feature/m2-sensor-drivers`, `cc10ff2`)** |
+| **M2-B3 (Phase 3d)** | Portable C99 navigation state estimation (`firmware/estimator/`: Baro ISA/hypsometric + LPF/climb rate, WGS-84 tangent-plane GNSS NED + jump detection, complementary multi-rate INS+Baro+GNSS fusion + `test_nav_estimator`) | **COMPLETE (Local on `feature/m2-sensor-drivers`, unpushed)** |
+| **M2-B4 / Controls & Nav** | Cascaded attitude/altitude/position PIDs (`firmware/control/`), 5-WP mission & RTL (`firmware/navigation/`, `firmware/flight_modes/`) | **PENDING (Next)** |
 | **M3 (Phase 4)** | Python 6-DOF simulator & 12 automated verification scenarios | **PENDING** |
 | **M4 (Phase 5)** | `VEGAPILOT GCS` (12 screens, FastAPI, WebSockets, SQLite) | **PENDING** |
 | **M5 (Phase 6)** | MAVLink v2 transport & E2E SIL <-> GCS integration | **PENDING** |
@@ -27,5 +28,5 @@
 - **Git Remote:** `origin` -> `https://github.com/adwGlitch/VEGAPILOT.git` (`origin/main` = `0d89a2d`)
 - **Desktop Toolchain:** `CMake 4.4.4`, `Ninja 1.13.2`, `MinGW-w64 GCC 16.2.0` (`w64devkit`), `Python 3.11.9`, `pytest 9.2.0`
 - **Latest Desktop Build (`build-sim/`):** PASS (`-std=c99 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion`)
-- **Latest Test Results:** `7/7` CTest suites passed (`5851` assertions, `0` failed); `12/12` Python `ctypes` SIL integration & safety tests passed
+- **Latest Test Results:** `8/8` CTest suites passed (`12931` assertions, `0` failed); `12/12` Python `ctypes` SIL integration & safety tests passed
 - **Hardware Target:** Not connected; flight readiness and RV32IM WCET unverified

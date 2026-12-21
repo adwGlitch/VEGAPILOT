@@ -73,10 +73,13 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_sensors PUBLIC vegapilot_core vegapilot_drivers)
     target_compile_definitions(vegapilot_sensors PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
-    # M2-B2 Portable C99 attitude estimator (quaternion math + Mahony complementary AHRS)
+    # M2-B2/B3 Portable C99 attitude & navigation estimator modules
     add_library(vegapilot_estimator STATIC
         firmware/estimator/vp_quat.c
         firmware/estimator/vp_ahrs.c
+        firmware/estimator/vp_baro_proc.c
+        firmware/estimator/vp_gnss_proc.c
+        firmware/estimator/vp_nav_est.c
     )
     target_include_directories(vegapilot_estimator PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/firmware/estimator
@@ -102,6 +105,7 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_sensor_drivers
         test_sensor_processing
         test_estimator
+        test_nav_estimator
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
