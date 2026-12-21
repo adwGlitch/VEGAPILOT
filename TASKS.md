@@ -20,5 +20,11 @@
 - [x] Implement binary `.tlog` recording & strictly isolated read-only replay (`gcs/backend/app/services/logging/tlog.py`) + `/api/v1/mavlink/*` & `/api/v1/logs/tlog/*` routes + `MavlinkTlogPanel`
 - [x] Verify `19/19` CTest (`86,767` assertions), `12/12` M1 integration/safety, `39/39` GCS backend pytest
 
+## Phase 6.1 Tasks (`feature/phase6-1-mission-planner`) — COMPLETE (Local)
+- [x] Integrate `<MissionUploadPanel />` into `MissionPlannerPage` with explicit confirmation gate, firmware `MISSION_ACK`, side-by-side readback comparison, and locked execution boundary
+- [x] Add bounded `MissionTransactionStore` (`50` max, idempotency keys, concurrent upload `409`, `/uploads`, `/uploads/{id}`, `/cancel`) + `heartbeat_age_ms` & transfer counters
+- [x] Add replay timeline scrubber, `playback_speed` (`0.25x–8.0x`), `duration_ms`, and `progress` to `.tlog` replay UX
+- [x] Document MAVLink v2 signing readiness (`documentation/MAVLINK_SIGNING_READINESS.md`) and verify `41/41` backend pytest, `0` TS errors / `vite build`, `21/21` frontend Vitest
+
 ## Next Pending Tasks (Awaiting Lead Authorization)
 - [ ] **Phase 7 (Blocked on Hardware):** ARIES v3 `hal_aries_v3`, UART RF driver plugging into `vp_comm_write_rx`/`vp_comm_read_tx`, concrete IMU/Baro/RC IC drivers, RV32IM size/WCET profiling, prop-free bench & supervised flight
