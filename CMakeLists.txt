@@ -73,6 +73,17 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_sensors PUBLIC vegapilot_core vegapilot_drivers)
     target_compile_definitions(vegapilot_sensors PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
+    # M2-B2 Portable C99 attitude estimator (quaternion math + Mahony complementary AHRS)
+    add_library(vegapilot_estimator STATIC
+        firmware/estimator/vp_quat.c
+        firmware/estimator/vp_ahrs.c
+    )
+    target_include_directories(vegapilot_estimator PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/estimator
+    )
+    target_link_libraries(vegapilot_estimator PUBLIC vegapilot_core vegapilot_drivers vegapilot_sensors)
+    target_compile_definitions(vegapilot_estimator PUBLIC VEGAPILOT_DESKTOP_SIL=1)
+
     # Simulation shared library (.dll on Windows) for Python ctypes SIL & GCS tests
     add_library(vegapilot_sil SHARED
         firmware/core/vp_sil_api.c
@@ -90,10 +101,11 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_hal_sim
         test_sensor_drivers
         test_sensor_processing
+        test_estimator
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
-        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors)
+        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
