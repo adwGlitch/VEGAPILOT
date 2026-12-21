@@ -112,23 +112,44 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_flight_modes PUBLIC vegapilot_core vegapilot_estimator vegapilot_control)
     target_compile_definitions(vegapilot_flight_modes PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
-    # M2-B5.1 Portable C99 autonomous mission manager
+    # M2-B5.1/B5.2 Portable C99 autonomous mission, RTL & controlled landing navigation modules
     add_library(vegapilot_navigation STATIC
         firmware/navigation/mission/vp_mission.c
+        firmware/navigation/rtl/vp_rtl.c
+        firmware/navigation/landing/vp_land.c
     )
     target_include_directories(vegapilot_navigation PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/firmware/navigation/mission
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/navigation/rtl
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/navigation/landing
     )
     target_link_libraries(vegapilot_navigation PUBLIC vegapilot_core vegapilot_estimator vegapilot_control vegapilot_flight_modes)
     target_compile_definitions(vegapilot_navigation PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
-    # Simulation shared library (.dll on Windows) for Python ctypes SIL & GCS tests
+    # M1 Safety SIL shared library (.dll on Windows) for existing M1 safety & GCS tests
     add_library(vegapilot_sil SHARED
         firmware/core/vp_sil_api.c
     )
     target_link_libraries(vegapilot_sil PRIVATE vegapilot_core vegapilot_hal_sim)
     target_compile_definitions(vegapilot_sil PRIVATE VEGAPILOT_SIL_BUILD_DLL=1 VEGAPILOT_DESKTOP_SIL=1)
     set_target_properties(vegapilot_sil PROPERTIES PREFIX "")
+
+    # M2 Full Autopilot + RTL + Controlled Landing SIL shared library (.dll on Windows)
+    add_library(vegapilot_autopilot_sil SHARED
+        firmware/core/vp_autopilot_sil_api.c
+    )
+    target_link_libraries(vegapilot_autopilot_sil PRIVATE
+        vegapilot_core
+        vegapilot_hal_sim
+        vegapilot_drivers
+        vegapilot_sensors
+        vegapilot_estimator
+        vegapilot_control
+        vegapilot_flight_modes
+        vegapilot_navigation
+    )
+    target_compile_definitions(vegapilot_autopilot_sil PRIVATE VEGAPILOT_AP_SIL_BUILD_DLL=1 VEGAPILOT_DESKTOP_SIL=1)
+    set_target_properties(vegapilot_autopilot_sil PROPERTIES PREFIX "")
 
     # C Unit Tests
     enable_testing()
@@ -145,6 +166,9 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_alt_pos_control
         test_flight_modes
         test_mission
+        test_rtl
+        test_landing
+        test_rtl_land_safety
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)

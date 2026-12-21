@@ -1,0 +1,660 @@
+#include "vp_autopilot_sil_api.h"
+
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+
+#include "vp_ahrs.h"
+#include "vp_alt_ctl.h"
+#include "vp_arming.h"
+#include "vp_att_ctl.h"
+#include "vp_baro_proc.h"
+#include "vp_gnss_proc.h"
+#include "vp_hal.h"
+#include "vp_hal_sim.h"
+#include "vp_imu_driver.h"
+#include "vp_imu_proc.h"
+#include "vp_land.h"
+#include "vp_mag_driver.h"
+#include "vp_mixer.h"
+#include "vp_mode_manager.h"
+#include "vp_nav_est.h"
+#include "vp_pos_ctl.h"
+#include "vp_rate_ctl.h"
+#include "vp_rtl.h"
+#include "vp_types.h"
+
+#define VP_AP_SIL_50HZ_US 20000U
+
+typedef struct {
+    bool initialized;
+
+    vp_safety_ctx_t safety;
+    vp_imu_driver_t imu_drv;
+    vp_imu_sim_ctx_t imu_sim;
+    vp_imu_proc_t imu_proc;
+
+    vp_baro_proc_t baro_proc;
+    vp_gnss_proc_t gnss_proc;
+    vp_ahrs_t ahrs;
+    vp_nav_est_t nav_est;
+
+    vp_flight_loop_t loop;
+    vp_mode_mgr_t mode_mgr;
+    vp_mode_mission_status_t mission_status;
+    vp_rtl_mgr_t rtl;
+    vp_land_ctx_t land;
+
+    vp_imu_sample_t imu_raw;
+    vp_imu_sample_t imu_proc_sample;
+    vp_mag_sample_t mag_sample;
+    vp_baro_sample_t baro_sample;
+    vp_baro_proc_out_t baro_out;
+    vp_gnss_nav_sample_t gnss_sample;
+    vp_gnss_proc_out_t gnss_out;
+    vp_battery_sample_t batt;
+    vp_rc_input_t rc;
+
+    vp_attitude_t attitude;
+    vp_nav_state_t nav_state;
+    vp_motor_output_t motors;
+    vp_outer_ctl_out_t outer_out;
+    vp_rtl_report_t rtl_report;
+    vp_land_report_t land_report;
+
+    bool imu_dirty;
+    bool has_mag;
+    bool baro_dirty;
+    bool has_baro_out;
+    bool gnss_dirty;
+    bool has_gnss_out;
+    bool watchdog_forced;
+    bool has_safety_50hz;
+    uint32_t last_safety_50hz_us;
+
+    bool has_custom_sp;
+    float custom_north_m;
+    float custom_east_m;
+    float custom_alt_m;
+    float custom_yaw_deg;
+    bool custom_yaw_hold;
+} vp_ap_sil_ctx_t;
+
+static vp_ap_sil_ctx_t g_ap;
+
+static bool ap_sil_motor_auth_cb(const void *ctx) {
+    return vp_safety_motors_allowed((const vp_safety_ctx_t *)ctx);
+}
+
+static vp_mode_inputs_t build_mode_inputs(void) {
+    vp_mode_inputs_t in;
+    in.safety = &g_ap.safety;
+    in.imu = &g_ap.imu_proc_sample;
+    in.rc = &g_ap.rc;
+    in.batt = &g_ap.batt;
+    in.gnss = &g_ap.gnss_sample.base;
+    in.ahrs = &g_ap.ahrs;
+    in.nav = &g_ap.nav_state;
+    in.flight_loop = &g_ap.loop;
+    in.mission = &g_ap.mission_status;
+    in.watchdog_tripped = g_ap.watchdog_forced || vp_hal_watchdog_tripped();
+    return in;
+}
+
+int32_t vp_ap_sil_init(
+    double lat0_deg,
+    double lon0_deg,
+    double alt0_m,
+    float sea_level_pa
+) {
+    memset(&g_ap, 0, sizeof(g_ap));
+
+    if (!isfinite(lat0_deg) || !isfinite(lon0_deg) || !isfinite(alt0_m) ||
+        !isfinite(sea_level_pa) || sea_level_pa <= 0.0f) {
+        return (int32_t)VP_ERR_INVALID_ARG;
+    }
+
+    (void)vp_hal_init();
+    vp_hal_sim_reset();
+    (void)vp_hal_pwm_init();
+    vp_safety_init(&g_ap.safety);
+    vp_hal_pwm_set_auth_callback(ap_sil_motor_auth_cb, &g_ap.safety);
+
+    /* Configure IMU simulation backend + M2-B1 IMU processing pipeline */
+    memset(&g_ap.imu_drv, 0, sizeof(g_ap.imu_drv));
+    vp_imu_sim_bind(&g_ap.imu_drv, &g_ap.imu_sim);
+    vp_imu_config_t imu_drv_cfg = { 250U, 80.0f, 35.0f };
+    if (vp_imu_init(&g_ap.imu_drv, &imu_drv_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    vp_imu_proc_config_t imu_proc_cfg;
+    memset(&imu_proc_cfg, 0, sizeof(imu_proc_cfg));
+    imu_proc_cfg.nominal_rate_hz = 250.0f;
+    imu_proc_cfg.accel_lpf_cutoff_hz = 35.0f;
+    imu_proc_cfg.gyro_lpf_cutoff_hz = 45.0f;
+    imu_proc_cfg.max_dt_us = 100000U;
+    imu_proc_cfg.accel_scale[0] = 1.0f;
+    imu_proc_cfg.accel_scale[1] = 1.0f;
+    imu_proc_cfg.accel_scale[2] = 1.0f;
+    imu_proc_cfg.accel_min_norm_mps2 = 0.1f;
+    imu_proc_cfg.accel_max_norm_mps2 = 80.0f;
+    imu_proc_cfg.accel_max_axis_mps2 = 75.0f;
+    if (vp_imu_proc_init(&g_ap.imu_proc, &g_ap.imu_drv, &imu_proc_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    /* Configure barometer processor with explicit sea-level & ground reference pressure */
+    vp_baro_proc_config_t baro_cfg = vp_baro_proc_default_config();
+    baro_cfg.sea_level_pa = sea_level_pa;
+    baro_cfg.nominal_rate_hz = 50.0f;
+    baro_cfg.max_dt_us = 250000U;
+    if (vp_baro_proc_init(&g_ap.baro_proc, &baro_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    double isa_factor = 1.0 - 2.25577e-5 * alt0_m;
+    if (isa_factor <= 0.1) {
+        return (int32_t)VP_ERR_INVALID_ARG;
+    }
+    float ground_ref_pa = sea_level_pa * (float)pow(isa_factor, 5.25588);
+    if (vp_baro_proc_set_ref_pressure(&g_ap.baro_proc, ground_ref_pa) != VP_OK) {
+        return (int32_t)VP_ERR_INVALID_ARG;
+    }
+
+    /* Configure GNSS processor with local tangent-plane origin */
+    vp_gnss_proc_config_t gnss_cfg = vp_gnss_proc_default_config();
+    if (vp_gnss_proc_init(&g_ap.gnss_proc, &gnss_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    if (vp_gnss_proc_set_origin(&g_ap.gnss_proc, lat0_deg, lon0_deg, alt0_m) != VP_OK) {
+        return (int32_t)VP_ERR_INVALID_ARG;
+    }
+
+    /* Configure M2-B2 AHRS and M2-B3 Navigation State Estimator */
+    vp_ahrs_config_t ahrs_cfg = vp_ahrs_default_config();
+    ahrs_cfg.accel_gate_min_mps2 = 0.20f * 9.80665f;
+    ahrs_cfg.accel_gate_max_mps2 = 4.50f * 9.80665f;
+    if (vp_ahrs_init(&g_ap.ahrs, &ahrs_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    vp_nav_est_config_t nav_cfg = vp_nav_est_default_config();
+    if (vp_nav_est_init(&g_ap.nav_est, &nav_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    /* Configure M2-B4 flight control loop */
+    vp_alt_ctl_config_t alt_cfg = vp_alt_ctl_default_config();
+    vp_pos_ctl_config_t pos_cfg = vp_pos_ctl_default_config();
+    vp_att_ctl_config_t att_cfg = vp_att_ctl_default_config();
+    vp_rate_ctl_config_t rate_cfg = vp_rate_ctl_default_config();
+    if (vp_flight_loop_init(&g_ap.loop, &alt_cfg, &pos_cfg, &att_cfg, &rate_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    /* Configure M2-B4.3 mode manager & M2-B5.2 RTL + Landing managers */
+    vp_mode_mgr_config_t mode_cfg = vp_mode_mgr_default_config();
+    if (vp_mode_mgr_init(&g_ap.mode_mgr, &mode_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    vp_rtl_config_t rtl_cfg = vp_rtl_default_config();
+    if (vp_rtl_init(&g_ap.rtl, &rtl_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    vp_land_config_t land_cfg = vp_land_default_config();
+    if (vp_land_init(&g_ap.land, &land_cfg) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    memset(&g_ap.mission_status, 0, sizeof(g_ap.mission_status));
+    g_ap.mission_status.rtl_capable = false;
+    g_ap.mission_status.land_capable = true;
+    g_ap.mission_status.autonomous_capable = false;
+
+    vp_mixer_output_disarmed(&g_ap.motors);
+    vp_thrust_cmd_disarmed(&g_ap.outer_out.thrust);
+    g_ap.rtl_report = g_ap.rtl.report;
+    g_ap.land_report = g_ap.land.report;
+    g_ap.initialized = true;
+    return (int32_t)VP_OK;
+}
+
+void vp_ap_sil_set_imu(
+    uint32_t ts_us,
+    float ax_mps2,
+    float ay_mps2,
+    float az_mps2,
+    float gx_rps,
+    float gy_rps,
+    float gz_rps,
+    bool valid
+) {
+    g_ap.imu_raw.timestamp_us = ts_us;
+    g_ap.imu_raw.accel_mps2[0] = ax_mps2;
+    g_ap.imu_raw.accel_mps2[1] = ay_mps2;
+    g_ap.imu_raw.accel_mps2[2] = az_mps2;
+    g_ap.imu_raw.gyro_rps[0] = gx_rps;
+    g_ap.imu_raw.gyro_rps[1] = gy_rps;
+    g_ap.imu_raw.gyro_rps[2] = gz_rps;
+    g_ap.imu_raw.valid = valid;
+    g_ap.imu_sim.next_sample = g_ap.imu_raw;
+    g_ap.imu_dirty = true;
+}
+
+void vp_ap_sil_set_mag(
+    uint32_t ts_us,
+    float mx_ut,
+    float my_ut,
+    float mz_ut,
+    bool valid
+) {
+    g_ap.mag_sample.timestamp_us = ts_us;
+    g_ap.mag_sample.field_ut[0] = mx_ut;
+    g_ap.mag_sample.field_ut[1] = my_ut;
+    g_ap.mag_sample.field_ut[2] = mz_ut;
+    g_ap.mag_sample.valid = valid;
+    g_ap.has_mag = true;
+}
+
+void vp_ap_sil_set_baro(
+    uint32_t ts_us,
+    float pressure_pa,
+    float temperature_c,
+    bool valid
+) {
+    g_ap.baro_sample.timestamp_us = ts_us;
+    g_ap.baro_sample.pressure_pa = pressure_pa;
+    g_ap.baro_sample.temperature_c = temperature_c;
+    g_ap.baro_sample.altitude_m = 0.0f;
+    g_ap.baro_sample.valid = valid;
+    g_ap.baro_dirty = true;
+}
+
+void vp_ap_sil_set_gnss(
+    uint32_t ts_us,
+    double lat_deg,
+    double lon_deg,
+    float alt_m,
+    float vn_mps,
+    float ve_mps,
+    float vd_mps,
+    bool vel_valid,
+    uint8_t fix_type,
+    uint8_t satellites,
+    float hdop,
+    bool valid
+) {
+    g_ap.gnss_sample.base.timestamp_us = ts_us;
+    g_ap.gnss_sample.base.lat_deg = lat_deg;
+    g_ap.gnss_sample.base.lon_deg = lon_deg;
+    g_ap.gnss_sample.base.alt_m = alt_m;
+    g_ap.gnss_sample.base.fix_type = fix_type;
+    g_ap.gnss_sample.base.satellites = satellites;
+    g_ap.gnss_sample.base.hdop = hdop;
+    g_ap.gnss_sample.base.valid = valid;
+    g_ap.gnss_sample.vel_ned_mps[0] = vn_mps;
+    g_ap.gnss_sample.vel_ned_mps[1] = ve_mps;
+    g_ap.gnss_sample.vel_ned_mps[2] = vd_mps;
+    g_ap.gnss_sample.vel_valid = vel_valid;
+    g_ap.gnss_dirty = true;
+    vp_hal_sim_set_gnss(&g_ap.gnss_sample.base);
+}
+
+void vp_ap_sil_set_battery(
+    uint32_t ts_us,
+    float voltage_v,
+    float current_a,
+    float remaining_pct,
+    bool valid
+) {
+    g_ap.batt.timestamp_us = ts_us;
+    g_ap.batt.voltage_v = voltage_v;
+    g_ap.batt.current_a = current_a;
+    g_ap.batt.remaining_pct = remaining_pct;
+    g_ap.batt.valid = valid;
+    vp_hal_sim_set_battery(&g_ap.batt);
+}
+
+void vp_ap_sil_set_rc(
+    uint32_t ts_us,
+    float roll,
+    float pitch,
+    float yaw,
+    float throttle,
+    bool link_ok
+) {
+    g_ap.rc.timestamp_us = ts_us;
+    g_ap.rc.roll = roll;
+    g_ap.rc.pitch = pitch;
+    g_ap.rc.yaw = yaw;
+    g_ap.rc.throttle = throttle;
+    g_ap.rc.link_ok = link_ok;
+    vp_hal_sim_set_rc(&g_ap.rc);
+}
+
+void vp_ap_sil_set_landed(bool landed) {
+    if (!g_ap.initialized) {
+        return;
+    }
+    vp_safety_set_landed(&g_ap.safety, landed);
+}
+
+void vp_ap_sil_force_watchdog_trip(bool tripped) {
+    g_ap.watchdog_forced = tripped;
+    vp_hal_sim_force_watchdog_trip(tripped);
+}
+
+int32_t vp_ap_sil_step(uint32_t dt_us) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+
+    vp_hal_sim_advance_time_us(dt_us);
+    uint32_t now_us = vp_hal_micros();
+
+    /* 1. Process new IMU sample -> AHRS */
+    if (g_ap.imu_dirty) {
+        g_ap.imu_dirty = false;
+        (void)vp_imu_proc_step(&g_ap.imu_proc, now_us, &g_ap.imu_proc_sample);
+        vp_hal_sim_set_imu(&g_ap.imu_proc_sample);
+        (void)vp_ahrs_step(
+            &g_ap.ahrs,
+            now_us,
+            &g_ap.imu_proc_sample,
+            g_ap.has_mag ? &g_ap.mag_sample : NULL,
+            &g_ap.attitude
+        );
+    }
+
+    /* 2. Process barometer & GNSS updates only when fresh samples arrive */
+    if (g_ap.baro_dirty) {
+        g_ap.baro_dirty = false;
+        (void)vp_baro_proc_step(&g_ap.baro_proc, now_us, &g_ap.baro_sample, &g_ap.baro_out);
+        g_ap.has_baro_out = true;
+    }
+    if (g_ap.gnss_dirty) {
+        g_ap.gnss_dirty = false;
+        (void)vp_gnss_proc_step(&g_ap.gnss_proc, now_us, &g_ap.gnss_sample, &g_ap.gnss_out);
+        g_ap.has_gnss_out = true;
+    }
+
+    /* 3. Navigation state estimation */
+    (void)vp_nav_est_step(
+        &g_ap.nav_est,
+        now_us,
+        &g_ap.imu_proc_sample,
+        &g_ap.ahrs,
+        g_ap.has_baro_out ? &g_ap.baro_out : NULL,
+        g_ap.has_gnss_out ? &g_ap.gnss_out : NULL,
+        &g_ap.nav_state
+    );
+
+    /* 4. M1 Safety checks: 250 Hz fast-path every step + 50 Hz full supervisor */
+    bool wdt_tripped = g_ap.watchdog_forced || vp_hal_watchdog_tripped();
+    vp_safety_fast_check(&g_ap.safety, now_us, &g_ap.imu_proc_sample, &g_ap.rc, &g_ap.attitude, wdt_tripped);
+
+    uint32_t age_50hz = (uint32_t)(now_us - g_ap.last_safety_50hz_us);
+    if (!g_ap.has_safety_50hz || age_50hz >= VP_AP_SIL_50HZ_US) {
+        g_ap.has_safety_50hz = true;
+        g_ap.last_safety_50hz_us = now_us;
+        vp_safety_update(
+            &g_ap.safety,
+            now_us,
+            &g_ap.imu_proc_sample,
+            &g_ap.batt,
+            &g_ap.rc,
+            &g_ap.gnss_sample.base,
+            &g_ap.attitude,
+            wdt_tripped
+        );
+    }
+    if (!wdt_tripped) {
+        vp_hal_watchdog_kick();
+    }
+
+    /* 5. Apply optional caller position/altitude setpoint when in HOLD modes */
+    vp_fm_id_t active = g_ap.mode_mgr.status.active_mode;
+    if (g_ap.has_custom_sp &&
+        (active == VP_FM_ALTITUDE_HOLD || active == VP_FM_POSITION_HOLD)) {
+        g_ap.mode_mgr.active_sp.desired_alt_m = g_ap.custom_alt_m;
+        g_ap.mode_mgr.has_seeded_alt = true;
+        if (active == VP_FM_POSITION_HOLD) {
+            g_ap.mode_mgr.active_sp.desired_pos_ned_m[0] = g_ap.custom_north_m;
+            g_ap.mode_mgr.active_sp.desired_pos_ned_m[1] = g_ap.custom_east_m;
+            g_ap.mode_mgr.has_seeded_pos = true;
+        }
+    }
+
+    /* 6. Coordinate Controlled Landing if active mode is VP_FM_LAND */
+    if (active == VP_FM_LAND) {
+        if (g_ap.land.state == VP_LAND_IDLE) {
+            (void)vp_land_start(&g_ap.land, now_us, &g_ap.safety, &g_ap.nav_state);
+        }
+        (void)vp_land_step(
+            &g_ap.land,
+            now_us,
+            &g_ap.safety,
+            &g_ap.nav_state,
+            &g_ap.outer_out.alt_out,
+            &g_ap.land_report
+        );
+        if (g_ap.land_report.setpoint_valid) {
+            g_ap.mode_mgr.active_sp.desired_alt_m = g_ap.land_report.outer_sp.desired_alt_m;
+            g_ap.mode_mgr.has_seeded_alt = true;
+            if (g_ap.land_report.horiz_hold_active) {
+                g_ap.mode_mgr.active_sp.desired_pos_ned_m[0] = g_ap.land_report.outer_sp.desired_pos_ned_m[0];
+                g_ap.mode_mgr.active_sp.desired_pos_ned_m[1] = g_ap.land_report.outer_sp.desired_pos_ned_m[1];
+                g_ap.mode_mgr.has_seeded_pos = true;
+            }
+        }
+        /* Clean post-landing disarm through M1 safety API once touchdown is debounced */
+        if (g_ap.land_report.landed_confirmed && g_ap.safety.landed) {
+            (void)vp_safety_request_disarm(&g_ap.safety, false);
+        }
+    } else if (g_ap.land.state == VP_LAND_ALIGN_HOLD ||
+               g_ap.land.state == VP_LAND_FAST_DESCENT ||
+               g_ap.land.state == VP_LAND_FINAL_APPROACH ||
+               g_ap.land.state == VP_LAND_TOUCHDOWN_CONFIRM) {
+        (void)vp_land_abort(&g_ap.land, VP_LAND_ERR_ABORTED_BY_USER);
+        g_ap.land_report = g_ap.land.report;
+    }
+
+    /* 7. Execute RTL + Flight Mode Manager + Inner/Outer Control Loops */
+    vp_mode_inputs_t mode_in = build_mode_inputs();
+    vp_status_t st = vp_rtl_step(
+        &g_ap.rtl,
+        now_us,
+        g_ap.has_gnss_out ? &g_ap.gnss_out : NULL,
+        &mode_in,
+        &g_ap.mode_mgr,
+        &g_ap.mission_status,
+        &g_ap.loop,
+        &g_ap.motors,
+        &g_ap.outer_out,
+        &g_ap.rtl_report
+    );
+
+    /* If RTL just handed off into VP_FM_LAND on this tick, start landing cleanly */
+    if (g_ap.mode_mgr.status.active_mode == VP_FM_LAND && g_ap.land.state == VP_LAND_IDLE) {
+        (void)vp_land_start(&g_ap.land, now_us, &g_ap.safety, &g_ap.nav_state);
+        g_ap.land_report = g_ap.land.report;
+    }
+
+    /* 8. Final fail-closed HAL PWM authorization gate */
+    if (vp_safety_motors_allowed(&g_ap.safety)) {
+        (void)vp_hal_pwm_write_us(g_ap.motors.pwm_us);
+    } else {
+        vp_hal_pwm_disarm_all();
+        vp_mixer_output_disarmed(&g_ap.motors);
+    }
+
+    return (int32_t)st;
+}
+
+int32_t vp_ap_sil_command_arm(void) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    vp_status_t st = vp_safety_request_arm(&g_ap.safety);
+    if (st == VP_OK) {
+        vp_land_reset(&g_ap.land);
+        g_ap.land_report = g_ap.land.report;
+        vp_mode_inputs_t mode_in = build_mode_inputs();
+        (void)vp_mode_mgr_step(
+            &g_ap.mode_mgr,
+            vp_hal_micros(),
+            &mode_in,
+            &g_ap.loop,
+            0.0f,
+            &g_ap.motors,
+            &g_ap.outer_out
+        );
+    }
+    return (int32_t)st;
+}
+
+int32_t vp_ap_sil_command_disarm(bool force_emergency) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    g_ap.has_custom_sp = false;
+    return (int32_t)vp_safety_request_disarm(&g_ap.safety, force_emergency);
+}
+
+int32_t vp_ap_sil_command_mode(uint8_t vp_fm_id) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    g_ap.has_custom_sp = false;
+    vp_mode_inputs_t mode_in = build_mode_inputs();
+    return (int32_t)vp_mode_mgr_request(
+        &g_ap.mode_mgr,
+        vp_hal_micros(),
+        (vp_fm_id_t)vp_fm_id,
+        &mode_in
+    );
+}
+
+int32_t vp_ap_sil_set_home_current(void) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    vp_status_t st;
+    if (g_ap.gnss_sample.base.valid) {
+        st = vp_rtl_set_home(&g_ap.rtl, &g_ap.gnss_proc, &g_ap.gnss_sample.base, &g_ap.mission_status);
+    } else {
+        st = vp_rtl_capture_home_from_gnss(&g_ap.rtl, &g_ap.gnss_proc, &g_ap.mission_status);
+    }
+    g_ap.rtl_report = g_ap.rtl.report;
+    return (int32_t)st;
+}
+
+int32_t vp_ap_sil_command_rtl(void) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    g_ap.has_custom_sp = false;
+    vp_mode_inputs_t mode_in = build_mode_inputs();
+    vp_status_t st = vp_rtl_start(
+        &g_ap.rtl,
+        vp_hal_micros(),
+        &g_ap.nav_state,
+        &g_ap.mode_mgr,
+        &mode_in
+    );
+    g_ap.rtl_report = g_ap.rtl.report;
+    return (int32_t)st;
+}
+
+int32_t vp_ap_sil_command_land(void) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    g_ap.has_custom_sp = false;
+    uint32_t now_us = vp_hal_micros();
+    vp_mode_inputs_t mode_in = build_mode_inputs();
+    vp_status_t st = vp_mode_mgr_request(&g_ap.mode_mgr, now_us, VP_FM_LAND, &mode_in);
+    if (st == VP_OK) {
+        st = vp_land_start(&g_ap.land, now_us, &g_ap.safety, &g_ap.nav_state);
+        g_ap.land_report = g_ap.land.report;
+    }
+    return (int32_t)st;
+}
+
+int32_t vp_ap_sil_set_setpoint_ned(
+    float north_m,
+    float east_m,
+    float alt_m,
+    float yaw_deg
+) {
+    if (!g_ap.initialized || !isfinite(north_m) || !isfinite(east_m) ||
+        !isfinite(alt_m) || !isfinite(yaw_deg)) {
+        return (int32_t)VP_ERR_INVALID_ARG;
+    }
+    g_ap.custom_north_m = north_m;
+    g_ap.custom_east_m = east_m;
+    g_ap.custom_alt_m = alt_m;
+    g_ap.custom_yaw_deg = yaw_deg;
+    g_ap.custom_yaw_hold = false;
+    g_ap.has_custom_sp = true;
+    return (int32_t)VP_OK;
+}
+
+void vp_ap_sil_command_emergency_stop(void) {
+    if (!g_ap.initialized) {
+        return;
+    }
+    g_ap.has_custom_sp = false;
+    vp_safety_trigger_emergency_stop(&g_ap.safety, VP_FS_MISSION_ABORT);
+    vp_hal_pwm_disarm_all();
+    vp_mixer_output_disarmed(&g_ap.motors);
+}
+
+int32_t vp_ap_sil_clear_emergency_stop(void) {
+    if (!g_ap.initialized) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    return (int32_t)vp_safety_clear_emergency_stop(&g_ap.safety);
+}
+
+void vp_ap_sil_get_status(vp_ap_sil_status_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->now_us = vp_hal_micros();
+    out->arm_state = (uint8_t)g_ap.safety.arm_state;
+    out->active_mode = (uint8_t)g_ap.mode_mgr.status.active_mode;
+    out->setpoint_owner = (uint8_t)g_ap.mode_mgr.status.setpoint_owner;
+    out->motors_allowed = vp_safety_motors_allowed(&g_ap.safety) ? 1U : 0U;
+    out->saturated = g_ap.motors.saturated ? 1U : 0U;
+    out->rtl_state = (uint8_t)g_ap.rtl_report.state;
+    out->land_state = (uint8_t)g_ap.land_report.state;
+    out->nav_state = (uint8_t)g_ap.nav_state.health.state;
+    out->nav_healthy = g_ap.nav_state.health.healthy ? 1U : 0U;
+    out->att_valid = g_ap.attitude.valid ? 1U : 0U;
+    out->landed_confirmed = g_ap.land_report.landed_confirmed ? 1U : 0U;
+    out->failsafe_flags = g_ap.safety.failsafe_flags;
+    out->latched_failsafes = g_ap.safety.latched_failsafes;
+
+    uint16_t hal_pwm[VP_MOTOR_COUNT];
+    vp_hal_sim_get_motors_us(hal_pwm);
+    for (uint32_t i = 0U; i < VP_MOTOR_COUNT; ++i) {
+        out->pwm_us[i] = hal_pwm[i];
+        out->motor_norm[i] = g_ap.motors.norm[i];
+    }
+
+    out->att_roll_deg = g_ap.attitude.roll_deg;
+    out->att_pitch_deg = g_ap.attitude.pitch_deg;
+    out->att_yaw_deg = g_ap.attitude.yaw_deg;
+    out->est_pos_ned_m[0] = g_ap.nav_state.pos_ned_m[0];
+    out->est_pos_ned_m[1] = g_ap.nav_state.pos_ned_m[1];
+    out->est_pos_ned_m[2] = g_ap.nav_state.pos_ned_m[2];
+    out->est_vel_ned_mps[0] = g_ap.nav_state.vel_ned_mps[0];
+    out->est_vel_ned_mps[1] = g_ap.nav_state.vel_ned_mps[1];
+    out->est_vel_ned_mps[2] = g_ap.nav_state.vel_ned_mps[2];
+    out->est_alt_m = g_ap.nav_state.altitude_m;
+    out->est_vvel_mps = g_ap.nav_state.vertical_vel_mps;
+}

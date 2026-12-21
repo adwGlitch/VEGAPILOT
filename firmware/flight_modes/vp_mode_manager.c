@@ -249,9 +249,22 @@ static void seed_setpoints_for_transition(
             mgr->has_seeded_alt = true;
         }
     }
-    if ((next_mode == VP_FM_POSITION_HOLD || next_mode == VP_FM_AUTONOMOUS) &&
-        prev_mode != VP_FM_POSITION_HOLD && prev_mode != VP_FM_AUTONOMOUS) {
+    if ((next_mode == VP_FM_POSITION_HOLD || next_mode == VP_FM_AUTONOMOUS ||
+         next_mode == VP_FM_RETURN_TO_HOME) &&
+        prev_mode != VP_FM_POSITION_HOLD && prev_mode != VP_FM_AUTONOMOUS &&
+        prev_mode != VP_FM_RETURN_TO_HOME) {
         if (in->nav->alt_valid && isfinite(in->nav->altitude_m) && !mgr->has_seeded_alt) {
+            mgr->active_sp.desired_alt_m = in->nav->altitude_m;
+            mgr->has_seeded_alt = true;
+        }
+        if (in->nav->pos_valid && isfinite(in->nav->pos_ned_m[0]) && isfinite(in->nav->pos_ned_m[1])) {
+            mgr->active_sp.desired_pos_ned_m[0] = in->nav->pos_ned_m[0];
+            mgr->active_sp.desired_pos_ned_m[1] = in->nav->pos_ned_m[1];
+            mgr->has_seeded_pos = true;
+        }
+    }
+    if (next_mode == VP_FM_LAND && prev_mode != VP_FM_LAND) {
+        if (in->nav->alt_valid && isfinite(in->nav->altitude_m)) {
             mgr->active_sp.desired_alt_m = in->nav->altitude_m;
             mgr->has_seeded_alt = true;
         }
@@ -456,9 +469,15 @@ vp_status_t vp_mode_mgr_step(
             } else {
                 apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_RC_LOSS, in, loop);
             }
-        } else if ((cur == VP_FM_POSITION_HOLD || cur == VP_FM_AUTONOMOUS || cur == VP_FM_RETURN_TO_HOME) &&
+        } else if ((cur == VP_FM_POSITION_HOLD || cur == VP_FM_AUTONOMOUS) &&
                    (!h.pos_vel_ok || !h.gnss_fresh)) {
             apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_GNSS_LOSS, in, loop);
+        } else if (cur == VP_FM_RETURN_TO_HOME && (!h.pos_vel_ok || !h.gnss_fresh)) {
+            if (h.land_capable && h.alt_ok) {
+                apply_transition(mgr, now_us, VP_FM_LAND, VP_MODE_REASON_GNSS_LOSS, in, loop);
+            } else {
+                apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_GNSS_LOSS, in, loop);
+            }
         } else if (cur == VP_FM_AUTONOMOUS && (!h.mission_ready || !h.mission_capable)) {
             apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_MISSION_UNREADY, in, loop);
         } else if ((cur == VP_FM_ALTITUDE_HOLD || cur == VP_FM_LAND) && !h.alt_ok) {
@@ -503,11 +522,38 @@ vp_status_t vp_mode_mgr_step(
             break;
 
         case VP_FM_RETURN_TO_HOME:
+            if (h.armed && h.rtl_capable && h.home_ok && h.alt_ok && h.pos_vel_ok && h.gnss_fresh) {
+                mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
+                mgr->status.outer_req_mode = VP_OUTER_REQ_POS_HOLD;
+                mgr->status.controllers_active = true;
+                mgr->active_sp.manual_att.yaw_rate_rps = 0.0f;
+            } else {
+                mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
+                mgr->status.outer_req_mode = VP_OUTER_REQ_DISABLED;
+                mgr->status.controllers_active = false;
+            }
+            break;
+
         case VP_FM_LAND:
-            /* Actual RTL/LAND trajectories belong to M2-B5; fail closed unless armed + M2-B5 capable */
-            mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
-            mgr->status.outer_req_mode = VP_OUTER_REQ_DISABLED;
-            mgr->status.controllers_active = false;
+            if (h.armed && h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
+                mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
+                mgr->status.controllers_active = true;
+                if (h.pos_vel_ok && h.gnss_fresh &&
+                    mgr->active_sp.req_mode != VP_OUTER_REQ_ALT_HOLD) {
+                    mgr->status.outer_req_mode = VP_OUTER_REQ_POS_HOLD;
+                    mgr->active_sp.manual_att.yaw_rate_rps = 0.0f;
+                } else {
+                    mgr->status.outer_req_mode = VP_OUTER_REQ_ALT_HOLD;
+                    mgr->active_sp.manual_att.roll_deg = 0.0f;
+                    mgr->active_sp.manual_att.pitch_deg = 0.0f;
+                    mgr->active_sp.manual_att.yaw_rate_rps = 0.0f;
+                    mgr->active_sp.manual_att.yaw_heading_hold = false;
+                }
+            } else {
+                mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
+                mgr->status.outer_req_mode = VP_OUTER_REQ_DISABLED;
+                mgr->status.controllers_active = false;
+            }
             break;
 
         case VP_FM_DEGRADED:
