@@ -14,6 +14,7 @@ def get_gcs_service(request: Request) -> GcsService:
 
 from .routes_diagnostics import router as diagnostics_router  # noqa: E402
 from .routes_health import router as health_router  # noqa: E402
+from .routes_mavlink import router as mavlink_router  # noqa: E402
 from .routes_missions import router as missions_router  # noqa: E402
 from .routes_simulation import router as simulation_router  # noqa: E402
 from .routes_telemetry import router as telemetry_router  # noqa: E402
@@ -26,5 +27,6 @@ api_router.include_router(telemetry_router)
 api_router.include_router(missions_router)
 api_router.include_router(simulation_router)
 api_router.include_router(diagnostics_router)
+api_router.include_router(mavlink_router)
 
 __all__ = ["api_router", "get_gcs_service"]

@@ -13,6 +13,12 @@
 - [x] Build 12-screen dark aerospace React/TS/Tailwind/MapLibre/Chart.js frontend (`AppShell`, `ArtificialHorizon`, offline `TacticalMapCanvas` + SVG fallback, `TelemetryChart`, `MotorBarGrid`, all 12 screens)
 - [x] Execute Independent QA, Security, Adversarial (`NaN`/Inf, recursion depth, SQLi, E-STOP, WS reconnect, SQLite restart) & Live Proxy E2E (`37/37` backend pytest, `19/19` frontend Vitest, `vite build`, live Uvicorn+Vite E2E, `15/15` CTest + `24/24` root pytest regression)
 
+## Phase 6 Tasks (`feature/phase6-mavlink`) — COMPLETE (Local)
+- [x] Verify official MAVLink v2 IDs, wire formats & `CRC_EXTRA` bytes against `pymavlink 2.4.50`
+- [x] Implement portable C99 `vegapilot_comm` (`vp_ringbuf`, `vp_mavlink`, `vp_mission_proto`, `vp_comm`) with zero heap & zero warnings
+- [x] Expose additive `vp_ap_sil_mav_*` C ABI inside `vegapilot_autopilot_sil.dll` + Python `gcs/communication/` transport & mission upload/readback coordinator
+- [x] Implement binary `.tlog` recording & strictly isolated read-only replay (`gcs/backend/app/services/logging/tlog.py`) + `/api/v1/mavlink/*` & `/api/v1/logs/tlog/*` routes + `MavlinkTlogPanel`
+- [x] Verify `19/19` CTest (`86,767` assertions), `12/12` M1 integration/safety, `39/39` GCS backend pytest
+
 ## Next Pending Tasks (Awaiting Lead Authorization)
-- [ ] **Phase 6 (Communication & MAVLink v2 Integration):** Implement C99 transport-independent MAVLink v2 framing (`firmware/telemetry/`, `communication/`), export mission upload C ABI / MAVLink `MISSION_ITEM_INT` protocol, and wire end-to-end MAVLink <-> GCS telemetry
-- [ ] **Phase 7 (Blocked on Hardware):** Confirm exact IMU, Barometer, RC receiver wire protocol, and `U9` ADC IC; implement clean-room ARIES v3 peripheral drivers
+- [ ] **Phase 7 (Blocked on Hardware):** ARIES v3 `hal_aries_v3`, UART RF driver plugging into `vp_comm_write_rx`/`vp_comm_read_tx`, concrete IMU/Baro/RC IC drivers, RV32IM size/WCET profiling, prop-free bench & supervised flight

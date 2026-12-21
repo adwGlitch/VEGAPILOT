@@ -4,6 +4,7 @@ import { useGcs } from '../context/GcsContext';
 import { ApiHttpError, apiGetHealth, type HealthResponse } from '../services/api';
 import { formatDurationSeconds, formatNumber } from '../utils/formatters';
 import { StatusBadge } from '../components/instruments/StatusBadge';
+import { MavlinkTlogPanel } from '../components/instruments/MavlinkTlogPanel';
 
 export const SystemDiagnosticsPage: React.FC = () => {
   const {
@@ -190,6 +191,9 @@ export const SystemDiagnosticsPage: React.FC = () => {
           </dl>
         </div>
       </div>
+
+      {/* Phase 6 MAVLink v2 Link & .tlog Recording / Read-Only Replay */}
+      <MavlinkTlogPanel />
     </div>
   );
 };

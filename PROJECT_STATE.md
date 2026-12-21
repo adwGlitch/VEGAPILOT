@@ -1,8 +1,8 @@
 # VEGAPILOT Project State
 
 **Last Updated:** 2026-12-21  
-**Active Branch:** `feature/phase5-gcs` (branched from `feature/m2-sensor-drivers @ cb4d0bb`)  
-**Current Phase:** Phase 5 (`VEGAPILOT GCS`) Complete Locally (Pending Phase 6 MAVLink v2 Integration)  
+**Active Branch:** `feature/phase6-mavlink` (branched from `feature/phase5-gcs @ 6daefba`)  
+**Current Phase:** Phase 6 (MAVLink v2, Atomic Mission Upload & `.tlog` Replay) Complete Locally  
 
 ---
 
