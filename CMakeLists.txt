@@ -41,6 +41,26 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     )
     target_compile_definitions(vegapilot_hal_sim PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
+    # Hardware-independent M2 driver foundation & simulation/mock backends
+    add_library(vegapilot_drivers STATIC
+        firmware/drivers/vp_driver_common.c
+        firmware/drivers/imu/vp_imu_sim.c
+        firmware/drivers/barometer/vp_baro_sim.c
+        firmware/drivers/magnetometer/vp_mag_sim.c
+        firmware/drivers/gnss/vp_gnss_sim.c
+        firmware/drivers/rc/vp_rc_sim.c
+    )
+    target_include_directories(vegapilot_drivers PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/drivers/imu
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/drivers/barometer
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/drivers/magnetometer
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/drivers/gnss
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/drivers/rc
+    )
+    target_link_libraries(vegapilot_drivers PUBLIC vegapilot_core)
+    target_compile_definitions(vegapilot_drivers PUBLIC VEGAPILOT_DESKTOP_SIL=1)
+
     # Simulation shared library (.dll on Windows) for Python ctypes SIL & GCS tests
     add_library(vegapilot_sil SHARED
         firmware/core/vp_sil_api.c
@@ -56,10 +76,11 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_mixer
         test_arming
         test_hal_sim
+        test_sensor_drivers
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
-        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim)
+        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
