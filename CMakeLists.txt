@@ -87,11 +87,14 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_estimator PUBLIC vegapilot_core vegapilot_drivers vegapilot_sensors)
     target_compile_definitions(vegapilot_estimator PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
-    # M2-B4.1 Portable C99 cascaded rate & attitude controllers
+    # M2-B4.1/B4.2 Portable C99 cascaded rate, attitude, altitude, and position controllers
     add_library(vegapilot_control STATIC
         firmware/control/vp_pid.c
         firmware/control/vp_rate_ctl.c
         firmware/control/vp_att_ctl.c
+        firmware/control/vp_thrust_alloc.c
+        firmware/control/vp_alt_ctl.c
+        firmware/control/vp_pos_ctl.c
     )
     target_include_directories(vegapilot_control PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/firmware/control
@@ -119,6 +122,7 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_estimator
         test_nav_estimator
         test_control
+        test_alt_pos_control
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
