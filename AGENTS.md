@@ -9,7 +9,7 @@
 
 | Role | Owned Paths | Responsibilities |
 | :--- | :--- | :--- |
-| **Systems Architect** | `ARCHITECTURE.md`, `CMakeLists.txt`, `firmware/core/`, `AGENTS.md`, `DECISIONS.md` | Shared structs, C ABI (`vp_sil_*`), HAL contracts, memory/CPU budgets |
+| **Systems Architect** | `ARCHITECTURE.md`, `CMakeLists.txt`, `firmware/core/`, `firmware/include/`, `AGENTS.md`, `DECISIONS.md` | Shared structs, C ABI (`vp_sil_*`), HAL & driver contracts, memory/CPU budgets |
 | **Embedded Firmware & VEGA Researcher** | `firmware/hal/`, `firmware/startup/`, `firmware/drivers/` | `hal_sim` (desktop) & `hal_aries_v3` (Phase 7 only; strictly isolated) |
 | **Flight-Control Engineer** | `firmware/sensors/`, `firmware/estimator/`, `firmware/control/`, `firmware/mixer/`, `firmware/navigation/`, `firmware/flight_modes/` | Pure C99 flight algorithms consuming `hal_*` interfaces only |
 | **Safety Reviewer** | `firmware/failsafe/`, `tests/safety/`, `documentation/SAFETY_CASE.md` | Arming state machine, motor limits, watchdog, 6 NIDAR failsafes |

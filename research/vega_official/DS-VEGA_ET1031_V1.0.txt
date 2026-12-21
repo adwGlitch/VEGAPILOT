@@ -1,0 +1,154 @@
+
+--- PAGE 1 ---
+ 
+ 
+ 
+ 
+ 
+© August 2021, Centre for Development of Advanced 
+VEGA ET1031 – 32-bit High performance Microcontroller class Processor
+1. Device Overview 
+1.1. Features 
+ RISC-V (RV32IM) ISA 
+ 3-stage in-order pipeline
+ Harvard architecture 
+ High-performance multiply/divide 
+unit 
+ Platform Level Interrupt Controller
+o Up to 127 IRQs 
+o Low interrupt latency
+ 
+1.2. Applications 
+ Sensor fusion 
+ Smart Meter 
+ System supervisors 
+ Remote sensors 
+ Small IoT devices 
+ Wearable devices 
+ Motor drives 
+ Hand held devices 
+ 
+1.3. Description 
+VEGA ET1031 is a compact 3
+for low power applications.
+processor is equipped with high performance 
+features separate instruction and data bus
+Figure 
+ 
+  
+  VEGA ET1031
+Centre for Development of Advanced Computing (C-DAC) 
+DS
+bit High performance Microcontroller class Processor
+order pipeline 
+performance multiply/divide 
+Platform Level Interrupt Controller 
+Low interrupt latency 
+ Vectored interrupt support
+ Configurable AXI4 or AHB interface
+ Optional Memory Protection Unit
+ Advanced Integrated Debug 
+Controller 
+ Debug extension allowing Eclipse 
+debugging via a GDB >> openOCD 
+>> JTAG connection
+ GPS platforms 
+ Toys 
+ Electronic education devices
+ PLCs 
+ Inverters 
+ Printers & Scanners
+ Industrial networking 
+ Legacy 8/16-bit applications
+VEGA ET1031 is a compact 3-stage in-order 32-bit RISC-V processor core ideal 
+for low power applications. RV32IM RISC-V Instruction Set Architecture based 
+processor is equipped with high performance multiply/divide unit
+instruction and data bus to increase performance.  
+ 
+Figure 1: VEGA ET1031 Block Diagram
+  
+  
+ 
+VEGA ET1031 
+DS-VEGA_ET1031 V1.0   
+PAGE 1 
+bit High performance Microcontroller class Processor 
+Vectored interrupt support 
+Configurable AXI4 or AHB interface 
+Optional Memory Protection Unit 
+Advanced Integrated Debug 
+Debug extension allowing Eclipse 
+debugging via a GDB >> openOCD 
+>> JTAG connection 
+Electronic education devices 
+Scanners 
+Industrial networking  
+bit applications 
+V processor core ideal 
+V Instruction Set Architecture based 
+multiply/divide unit. The processor 
+ 
+--- PAGE 2 ---
+ 
+ 
+ 
+ 
+ 
+© August 2021, Centre for Development of Advanced 
+1.4. Deliverables 
+ RTL Source Code 
+ Test Benches 
+ Synthesis Scripts 
+ 
+2. References 
+2.1. Website 
+https://vegaprocessors.in/
+2.2. YouTube 
+https://www.youtube.com/VEGAProcessors
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  
+  
+ VEGA ET1031
+Centre for Development of Advanced Computing (C-DAC) 
+DS
+Hardware Design Group
+C-DAC Thiruvananthapuram
+Phone: 0471-272 5897, 2723333 (Ext: 347)
+Fax: 0471-2723456 E
+www.
+ Product Specification
+ User Guide 
+ Integration Guidelines
+https://vegaprocessors.in/  
+https://www.youtube.com/VEGAProcessors  
+ 
+  
+  
+ 
+VEGA ET1031 
+DS-VEGA_ET1031 V1.0   
+PAGE 2 
+Hardware Design Group 
+Thiruvananthapuram, Kerala – 695033 
+272 5897, 2723333 (Ext: 347) 
+3456 E-Mail: vega@cdac.in 
+www.vegaprocessors.in 
+Specification 
+Integration Guidelines 
+  

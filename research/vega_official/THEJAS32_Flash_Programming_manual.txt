@@ -1,0 +1,438 @@
+
+--- PAGE 1 ---
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  THEJAS32 Flash 
+Programming manual 
+ 
+ 
+--- PAGE 2 ---
+ THEJAS32                                                                                                                               
+ 
+Contents   
+ 
+1. Introduction..............................................................................................................................6 
+2. Running Program on THEJAS32............................................................................................7 
+2.1. Setting Up Serial Device...................................................................................................7 
+2.2. Resetting THEJAS32........................................................................................................8 
+2.3. Uploading Program to THEJAS32.................................................................................... 9 
+2.3.1. UART Mode........................................................................................................... 10 
+2.3.2. SPI Flash mode..................................................................................................... 13 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      2
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 3 ---
+ 
+ 
+ THEJAS32   
+List of tables  
+  
+Table 1. Minicom configuration…………………………………………………..…….6 
+Table 2. Boot  modes…………………………………….……………………..……….8 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      3
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 4 ---
+ 
+ 
+ THEJAS32   
+List of figures  
+ 
+Figure 1. Boot message……………………………………………………………….….7 
+Figure 2. UART mode…………………………………………………………….……….9 
+Figure 3.  XMODEM transfer……………………………………………………………..9 
+Figure 4.  Browse the program binary…………………………………………………..10 
+Figure 5.  XMODEM transfer completed…………………………………………….….10 
+Figure 6.  Program execution  …………………………………………………………..11 
+Figure 7.  SPI flash mode  …………………………………………………………........12 
+Figure 8.  Uploading flasher bin………………………………………………………….12 
+Figure 9.  Flash Erasing and waiting for user program………………………………..13 
+Figure 10.  Transfer the user program……………………………………………….....13 
+Figure 11.  Final result………………………………………………………………..…..14 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      4
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 5 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                                            Introduction 
+  
+1. Introduction 
+This programming manual describes how to program the external Flash memory connected to     
+THEJAS32 SoC. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      5
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 6 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+2. Running Program on THEJAS32 
+The THEJAS32 SoC allows programming via UART0, with connectivity to a host PC facilitated 
+through a USB to UART converter. 
+ 
+2.1. Setting Up Serial Device 
+ 
+Use Linux application minicom or any other serial communication applications like 
+hyper-terminal, putty, TeraTerm or python-serial. Steps for setting up the device using minicom 
+are given below. 
+● Open minicom  
+● Make sure that the device is connected to the host PC via USB to UART converter (UART0). 
+● Select the USB serial device. In most cases it would be /dev/ttyUSB0. 
+ 
+To receive the boot messages on UART0, connect the device to a PC with the following 
+configuration. 
+Table 1. Minicom configuration 
+ 
+Parameter  Description 
+Data bits 8 
+Parity None 
+Stop bits 1 
+Speed  115200 
+Flow control None 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      6
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 7 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+2.2. Resetting THEJAS32 
+ 
+An active low pulse on PUSH_RESETN with a minimum period of 100 ns will reset the device. 
+Upon successful reset, the terminal will display the following message. 
+ 
+Figure 1. Boot message 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      7
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 8 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+2.3. Uploading Program to THEJAS32 
+The device supports two methods for uploading programs. Boot pins (BOOT_SEL) are used to 
+select one of the two boot options. During the upload process, the user.bin file is transferred to 
+the target device or an external flash, depending on the selected boot mode. 
+ 
+Table 2. Boot modes 
+ 
+Boot modes 
+BOOT_SEL (HIGH) UART Mode 
+BOOT_SEL (LOW) SPI Flash mode 
+ 
+ 
+ 
+ 
+ 
+Note: user.bin is the program binary generated by the RISC-V toolchain 
+Refer VEGA SDK User Guide for developing application firmware using RISC-V toolchain. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      8
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 9 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+2.3.1. UART Mode 
+A program binary (user.bin) can be transferred using the XMODEM protocol on UART0.  
+ 
+Figure 2. UART mode 
+● Open Minicom or any serial console application, reset THEJAS32, and ensure the transfer 
+mode is set to UART XMODEM. 
+ 
+● Use CTRL+A S to enter the file sending menu and select XMODEM by pressing ENTER. 
+Figure 3. XMODEM transfer 
+ 
+ 
+● In the next step, choose the user.bin file (e.g., Hello_World.ino.bin) for transfer. Press 
+ENTER to initiate the transfer process. 
+ 
+    Document Ver 1.0      9
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 10 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+ 
+Figure 4. Browse the program binary 
+ 
+● Wait until the transfer is complete. The screen should display the total bytes transferred. 
+ 
+Figure 5. XMODEM transfer completed 
+ 
+ 
+    Document Ver 1.0      10
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 11 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+ 
+● After completing transfer press ENTER to start the program execution. 
+Figure 6. Program execution 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      11
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 12 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+2.3.2. SPI Flash mode 
+The bootloader transfers the initial 250KB of data from the flash memory connected to SPI 3 
+into the SRAM and then jumps to the program. 
+ 
+Figure 7. SPI Flash mode 
+ 
+● Download the flasher.bin  from link attached here 
+● Open minicom and download flasher.bin to board using xmodem. 
+ 
+Figure 8. Uploading flasher bin 
+ 
+ 
+ 
+ 
+ 
+ 
+● Flash will erase and wait for the main program to send. 
+ 
+ 
+    Document Ver 1.0      12
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 13 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+Figure 9. Flash Erasing and waiting for user program 
+ 
+ 
+ 
+ 
+ 
+● Send your compiled program <user.bin> to flash using xmodem. 
+ 
+Figure 10. Transfer the user program 
+ 
+ 
+ 
+    Document Ver 1.0      13
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
+
+--- PAGE 14 ---
+ 
+ 
+  
+ THEJAS32                                                                                                                    Running program on THEJAS32 
+  
+● Now set the BOOT_SEL to LOW. 
+● Reset the board. 
+ 
+Figure 11. Final result 
+ 
+ 
+ 
+ 
+ 
+ 
+    Document Ver 1.0      14
+   
+                                                                                                                                                                                                                                                                                             Centre for Development of Advanced Computing 
