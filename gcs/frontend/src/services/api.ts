@@ -427,15 +427,37 @@ export interface MavlinkStatusResponse {
   rx_signed_dropped?: number;
   rx_seq_gaps?: number;
   tx_ok?: number;
+  transfers_ok?: number;
+  transfers_failed?: number;
+  transfers_aborted?: number;
+  transfers_timed_out?: number;
+  heartbeat_age_ms?: number | null;
+  active_upload_transaction_id?: string | null;
   tlog_recording: boolean;
   tlog_filename: string | null;
 }
 
+export type MissionLifecycleStatus =
+  | 'DRAFT'
+  | 'LOCALLY_VALIDATED'
+  | 'UPLOAD_REQUESTED'
+  | 'UPLOADING'
+  | 'FIRMWARE_ACCEPTED'
+  | 'FIRMWARE_REJECTED'
+  | 'READBACK_VERIFIED'
+  | 'TIMEOUT'
+  | 'ACTIVE'
+  | 'COMPLETED'
+  | 'ABORTED';
+
 export interface MavlinkMissionUploadResponse {
+  transaction_id?: string;
   mission_id: string;
+  mission_name?: string;
+  status?: MissionLifecycleStatus;
   supported: boolean;
   accepted: boolean;
-  ack_code: number;
+  ack_code: number | null;
   ack_name: string;
   uploaded_count: number;
   readback_verified: boolean;
@@ -443,6 +465,9 @@ export interface MavlinkMissionUploadResponse {
   diff_notes: string[];
   firmware_execution_activated: boolean;
   note: string;
+  created_ms?: number;
+  updated_ms?: number;
+  steps?: string[];
 }
 
 export interface TlogReplayStatus {
@@ -452,6 +477,9 @@ export interface TlogReplayStatus {
   filename: string | null;
   index: number;
   total_records: number;
+  duration_ms?: number;
+  progress?: number;
+  playback_speed?: number;
   parse_stats: Record<string, number>;
   current_record: {
     timestamp_us: number;
@@ -468,17 +496,30 @@ export async function apiGetMavlinkStatus(): Promise<MavlinkStatusResponse> {
 export async function apiSendMavlinkHeartbeat(): Promise<{
   sent_bytes: number;
   frames_handled: number;
+  heartbeat_age_ms?: number | null;
   stats: Record<string, unknown>;
 }> {
   return requestJson('/mavlink/heartbeat', { method: 'POST' });
 }
 
 export async function apiUploadMissionMavlink(
-  missionId: string
+  missionId: string,
+  options?: { idempotencyKey?: string; verifyReadback?: boolean }
 ): Promise<MavlinkMissionUploadResponse> {
+  const payload =
+    options && (options.idempotencyKey || options.verifyReadback !== undefined)
+      ? JSON.stringify({
+          idempotency_key: options.idempotencyKey ?? null,
+          verify_readback: options.verifyReadback ?? true,
+        })
+      : undefined;
   const res = await fetch(
     `${API_BASE}/mavlink/missions/${encodeURIComponent(missionId)}/upload`,
-    { method: 'POST' }
+    {
+      method: 'POST',
+      headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+      body: payload,
+    }
   );
   const parsed = await safeParseJson(res);
   if (res.status === 200 || res.status === 422) {
@@ -486,6 +527,31 @@ export async function apiUploadMissionMavlink(
   }
   const { code, detail, supported } = extractErrorFields(res.status, res.statusText, parsed);
   throw new ApiHttpError(res.status, detail, code, supported, parsed);
+}
+
+export async function apiListMissionUploads(): Promise<{
+  active_transaction_id: string | null;
+  count: number;
+  transactions: MavlinkMissionUploadResponse[];
+}> {
+  return requestJson('/mavlink/missions/uploads');
+}
+
+export async function apiGetMissionUpload(
+  transactionId: string
+): Promise<MavlinkMissionUploadResponse> {
+  return requestJson<MavlinkMissionUploadResponse>(
+    `/mavlink/missions/uploads/${encodeURIComponent(transactionId)}`
+  );
+}
+
+export async function apiCancelMissionUpload(
+  transactionId: string
+): Promise<MavlinkMissionUploadResponse> {
+  return requestJson<MavlinkMissionUploadResponse>(
+    `/mavlink/missions/uploads/${encodeURIComponent(transactionId)}/cancel`,
+    { method: 'POST' }
+  );
 }
 
 export async function apiReadbackMissionMavlink(): Promise<{
@@ -528,13 +594,14 @@ export async function apiOpenTlogReplay(filename: string): Promise<TlogReplaySta
 }
 
 export async function apiControlTlogReplay(
-  action: 'play' | 'pause' | 'resume' | 'seek' | 'step' | 'reset' | 'stop',
+  action: 'play' | 'pause' | 'resume' | 'seek' | 'step' | 'reset' | 'stop' | 'speed',
   index?: number,
-  stepCount = 1
+  stepCount = 1,
+  speed?: number
 ): Promise<TlogReplayStatus> {
   return requestJson<TlogReplayStatus>('/logs/tlog/replay/control', {
     method: 'POST',
-    body: JSON.stringify({ action, index, step_count: stepCount }),
+    body: JSON.stringify({ action, index, step_count: stepCount, speed }),
   });
 }
 

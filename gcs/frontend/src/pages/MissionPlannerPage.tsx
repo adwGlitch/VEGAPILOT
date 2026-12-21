@@ -11,22 +11,25 @@ import {
   MapPin,
   Plus,
   Route,
-  ShieldAlert,
   Sparkles,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import { TacticalMapCanvas } from '../components/map/TacticalMapCanvas';
+import { MissionUploadPanel } from '../components/instruments/MissionUploadPanel';
 import { useGcs } from '../context/GcsContext';
 import {
   ApiHttpError,
   apiCreateMission,
-  apiUploadMission,
+  apiListMissionUploads,
+  apiReadbackMissionMavlink,
+  apiUploadMissionMavlink,
   apiValidateMission,
+  type MavlinkMissionUploadResponse,
+  type MissionLifecycleStatus,
 } from '../services/api';
 import type {
   MissionRecord,
-  MissionUploadResponse,
   MissionValidationReport,
   WaypointInput,
 } from '../types/gcs';
@@ -83,7 +86,6 @@ export const MissionPlannerPage: React.FC = () => {
     stagedMission,
     refreshMissions,
     units,
-    setActiveScreen,
   } = useGcs();
 
   const liveHomeLat = telemetry?.home_position?.lat_deg;
@@ -107,12 +109,19 @@ export const MissionPlannerPage: React.FC = () => {
   const [dirty, setDirty] = useState<boolean>(false);
   const [backendValidation, setBackendValidation] =
     useState<MissionValidationReport | null>(null);
-  const [uploadResponse, setUploadResponse] =
-    useState<MissionUploadResponse | null>(null);
+  const [uploadConfirmOpen, setUploadConfirmOpen] = useState<boolean>(false);
+  const [mavUploadResult, setMavUploadResult] =
+    useState<MavlinkMissionUploadResponse | null>(null);
+  const [uploadHistory, setUploadHistory] = useState<
+    MavlinkMissionUploadResponse[]
+  >([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lifecycleStatus, setLifecycleStatus] =
+    useState<MissionLifecycleStatus>('DRAFT');
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<
-    'save' | 'validate' | 'upload' | null
+    'save' | 'validate' | 'upload' | 'readback' | null
   >(null);
 
   // Sync home origin from live telemetry until the operator pins/loads a mission
@@ -161,9 +170,25 @@ export const MissionPlannerPage: React.FC = () => {
         ? 'bg-amber-400'
         : 'bg-emerald-400';
 
+  const refreshUploadHistory = async () => {
+    try {
+      const resp = await apiListMissionUploads();
+      setUploadHistory(resp.transactions);
+    } catch {
+      // Ignore background history poll failure if backend unavailable
+    }
+  };
+
+  useEffect(() => {
+    void refreshUploadHistory();
+  }, []);
+
   const markDraftModified = () => {
     setDirty(true);
-    setUploadResponse(null);
+    setUploadConfirmOpen(false);
+    setMavUploadResult(null);
+    setUploadError(null);
+    setLifecycleStatus('DRAFT');
     setActionError(null);
     setActionNotice(null);
   };
@@ -230,7 +255,10 @@ export const MissionPlannerPage: React.FC = () => {
     setSelectedWpIndex(null);
     setSavedMission(null);
     setBackendValidation(null);
-    setUploadResponse(null);
+    setUploadConfirmOpen(false);
+    setMavUploadResult(null);
+    setUploadError(null);
+    setLifecycleStatus('DRAFT');
     setDirty(false);
     setActionError(null);
     setActionNotice('Cleared planner draft.');
@@ -245,7 +273,10 @@ export const MissionPlannerPage: React.FC = () => {
     setSelectedWpIndex(record.waypoints.length > 0 ? 0 : null);
     setSavedMission(record);
     setBackendValidation(record.validation);
-    setUploadResponse(null);
+    setUploadConfirmOpen(false);
+    setMavUploadResult(null);
+    setUploadError(null);
+    setLifecycleStatus(record.validation.valid ? 'LOCALLY_VALIDATED' : 'DRAFT');
     setDirty(false);
     setActionError(null);
     setActionNotice(`Loaded persisted mission "${record.name}" (${record.mission_id}).`);
@@ -345,6 +376,7 @@ export const MissionPlannerPage: React.FC = () => {
         savedMission && !dirty ? savedMission : await persistDraftToBackend();
       const report = await apiValidateMission(target.mission_id);
       setBackendValidation(report);
+      setLifecycleStatus(report.valid ? 'LOCALLY_VALIDATED' : 'DRAFT');
       await refreshMissions();
       setActionNotice(
         report.valid
@@ -358,23 +390,84 @@ export const MissionPlannerPage: React.FC = () => {
     }
   };
 
-  const handleUploadPreview = async () => {
+  const handleRequestUpload = () => {
+    setUploadError(null);
+    setActionError(null);
+    setUploadConfirmOpen(true);
+  };
+
+  const handleConfirmMavlinkUpload = async () => {
     setBusyAction('upload');
     setActionError(null);
+    setUploadError(null);
     setActionNotice(null);
+    setLifecycleStatus('UPLOADING');
     try {
       const target =
         savedMission && !dirty ? savedMission : await persistDraftToBackend();
-      const resp = await apiUploadMission(target.mission_id);
-      setUploadResponse(resp);
+      const resp = await apiUploadMissionMavlink(target.mission_id);
+      setMavUploadResult(resp);
+      setUploadConfirmOpen(false);
+      setLifecycleStatus(
+        resp.status ??
+          (resp.accepted
+            ? resp.readback_verified
+              ? 'READBACK_VERIFIED'
+              : 'FIRMWARE_ACCEPTED'
+            : 'FIRMWARE_REJECTED'),
+      );
+      await refreshUploadHistory();
       await refreshMissions();
       setActionNotice(
-        resp.supported
-          ? 'Mission uploaded.'
-          : `Staged for local GCS preview. Backend returned HTTP 501 (${resp.code}).`,
+        resp.accepted
+          ? `Firmware ACK: ${resp.ack_name} (readback_verified=${String(resp.readback_verified)}). Flight execution remains locked.`
+          : `Firmware rejected mission: ${resp.ack_name} (${resp.ack_code ?? '—'}). Prior mission preserved.`,
       );
     } catch (err) {
-      setActionError(formatError(err));
+      const msg = formatError(err);
+      setUploadError(msg);
+      setLifecycleStatus('ABORTED');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleVerifyReadback = async () => {
+    setBusyAction('readback');
+    setUploadError(null);
+    try {
+      const rb = await apiReadbackMissionMavlink();
+      const diffs: string[] = [];
+      if (rb.count !== waypoints.length) {
+        diffs.push(`Count mismatch: draft=${waypoints.length}, readback=${rb.count}`);
+      } else {
+        rb.waypoints.forEach((item, idx) => {
+          const orig = waypoints[idx];
+          if (!orig) return;
+          if (Math.abs(orig.lat_deg - Number(item.lat_deg)) > 1e-6) diffs.push(`WP${idx + 1} lat mismatch`);
+          if (Math.abs(orig.lon_deg - Number(item.lon_deg)) > 1e-6) diffs.push(`WP${idx + 1} lon mismatch`);
+          if (Math.abs(orig.rel_alt_m - Number(item.rel_alt_m)) > 0.05) diffs.push(`WP${idx + 1} alt mismatch`);
+          if (Math.abs(orig.dwell_ms - Number(item.dwell_ms)) > 5) diffs.push(`WP${idx + 1} dwell mismatch`);
+        });
+      }
+      setMavUploadResult({
+        mission_id: savedMission?.mission_id ?? 'readback-only',
+        supported: true,
+        accepted: rb.count > 0,
+        ack_code: 0,
+        ack_name: rb.count > 0 ? 'READBACK_OK' : 'EMPTY_MISSION',
+        uploaded_count: waypoints.length,
+        readback_verified: rb.count > 0 && diffs.length === 0,
+        readback_waypoints: rb.waypoints,
+        diff_notes: diffs,
+        firmware_execution_activated: false,
+        note: 'Direct readback queried from C99 firmware via MISSION_REQUEST_LIST.',
+      });
+      if (rb.count > 0 && diffs.length === 0) {
+        setLifecycleStatus('READBACK_VERIFIED');
+      }
+    } catch (err) {
+      setUploadError(formatError(err));
     } finally {
       setBusyAction(null);
     }
@@ -443,11 +536,11 @@ export const MissionPlannerPage: React.FC = () => {
           <button
             type="button"
             disabled={busyAction !== null || waypoints.length === 0}
-            onClick={() => void handleUploadPreview()}
-            className="inline-flex items-center gap-1.5 rounded border border-amber-500/60 bg-amber-950/50 px-3 py-1.5 text-xs font-mono-tech text-amber-200 hover:bg-amber-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={handleRequestUpload}
+            className="inline-flex items-center gap-1.5 rounded border border-cyan-500/60 bg-cyan-950/50 px-3 py-1.5 text-xs font-mono-tech text-cyan-200 hover:bg-cyan-900/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <UploadCloud className="h-3.5 w-3.5" />
-            {busyAction === 'upload' ? 'Staging...' : 'Upload Preview (501)'}
+            {busyAction === 'upload' ? 'Uploading...' : 'Upload via MAVLink v2'}
           </button>
         </div>
       </div>
@@ -519,61 +612,22 @@ export const MissionPlannerPage: React.FC = () => {
         )}
       </div>
 
-      {/* Explicit HTTP 501 C ABI Firmware Boundary Card */}
-      {uploadResponse && (
-        <div className="gcs-panel border-amber-500/60 bg-amber-950/25 p-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 pb-2">
-            <div className="flex items-center gap-2 font-mono-tech font-semibold text-amber-300">
-              <ShieldAlert className="h-4 w-4" />
-              <span>
-                HTTP 501 FIRMWARE BOUNDARY — {uploadResponse.code}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveScreen('mission-monitor')}
-              className="rounded border border-amber-500/50 bg-amber-900/30 px-2.5 py-1 font-mono-tech text-[11px] text-amber-200 hover:bg-amber-900/50"
-            >
-              Inspect on Mission Monitor →
-            </button>
-          </div>
-          <p className="mt-2 text-slate-200 leading-relaxed">
-            {uploadResponse.detail}
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-2 font-mono-tech text-[11px] sm:grid-cols-4">
-            <div className="rounded border border-amber-500/30 bg-[#0b1016] px-2.5 py-1.5">
-              <span className="text-slate-400 block text-[10px]">FIRMWARE UPLOAD</span>
-              <span className="text-red-300 font-semibold">
-                {uploadResponse.supported ? 'SUPPORTED' : 'UNSUPPORTED (false)'}
-              </span>
-            </div>
-            <div className="rounded border border-amber-500/30 bg-[#0b1016] px-2.5 py-1.5">
-              <span className="text-slate-400 block text-[10px]">GCS VALIDATION</span>
-              <span
-                className={
-                  uploadResponse.gcs_validation_passed
-                    ? 'text-emerald-300 font-semibold'
-                    : 'text-red-300 font-semibold'
-                }
-              >
-                {uploadResponse.gcs_validation_passed ? 'PASSED' : 'FAILED'}
-              </span>
-            </div>
-            <div className="rounded border border-amber-500/30 bg-[#0b1016] px-2.5 py-1.5">
-              <span className="text-slate-400 block text-[10px]">STAGED PREVIEW</span>
-              <span className="text-amber-300 font-semibold">
-                {uploadResponse.staged_for_preview ? 'STAGED_GCS_PREVIEW' : 'NO'}
-              </span>
-            </div>
-            <div className="rounded border border-amber-500/30 bg-[#0b1016] px-2.5 py-1.5">
-              <span className="text-slate-400 block text-[10px]">MISSION ID</span>
-              <span className="text-slate-200 truncate block">
-                {uploadResponse.mission_id}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Phase 6.1 MAVLink v2 Upload, Confirmation, Acknowledgement & Readback Comparison */}
+      <MissionUploadPanel
+        lifecycleStatus={lifecycleStatus}
+        missionName={missionName}
+        missionId={savedMission?.mission_id ?? null}
+        uploadedWaypoints={waypoints}
+        confirmOpen={uploadConfirmOpen}
+        busy={busyAction === 'upload' || busyAction === 'readback'}
+        lastResult={mavUploadResult}
+        history={uploadHistory}
+        error={uploadError}
+        onConfirmUpload={() => void handleConfirmMavlinkUpload()}
+        onCancelConfirm={() => setUploadConfirmOpen(false)}
+        onVerifyReadback={() => void handleVerifyReadback()}
+        onRefreshHistory={() => void refreshUploadHistory()}
+      />
 
       {/* Action Notices / API Errors */}
       {(actionError || actionNotice) && (

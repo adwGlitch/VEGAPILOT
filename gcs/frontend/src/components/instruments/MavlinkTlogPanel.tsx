@@ -92,8 +92,18 @@ export const MavlinkTlogPanel: React.FC = () => {
         <dl className="grid grid-cols-2 gap-y-1.5 text-xs font-mono-tech">
           <dt className="text-[#8b9bb0]">Protocol / Policy</dt>
           <dd className="text-right text-slate-200">v2 Unsigned Local</dd>
-          <dt className="text-[#8b9bb0]">GCS Heartbeat Seen</dt>
-          <dd className="text-right text-slate-100">{mav?.gcs_heartbeat_seen ? 'YES' : 'NO'}</dd>
+          <dt className="text-[#8b9bb0]">GCS Heartbeat Seen / Age</dt>
+          <dd className="text-right text-slate-100">
+            {mav?.gcs_heartbeat_seen ? 'YES' : 'NO'} /{' '}
+            {mav?.heartbeat_age_ms !== null && mav?.heartbeat_age_ms !== undefined
+              ? `${mav.heartbeat_age_ms} ms`
+              : 'N/A'}
+          </dd>
+          <dt className="text-[#8b9bb0]">Transfers OK / Fail / Abort / TO</dt>
+          <dd className="text-right text-slate-100">
+            {mav?.transfers_ok ?? 0} / {mav?.transfers_failed ?? 0} / {mav?.transfers_aborted ?? 0} /{' '}
+            {mav?.transfers_timed_out ?? 0}
+          </dd>
           <dt className="text-[#8b9bb0]">RX / TX Frames OK</dt>
           <dd className="text-right text-slate-100">
             {mav?.rx_ok ?? 0} / {mav?.tx_ok ?? 0}
@@ -238,13 +248,59 @@ export const MavlinkTlogPanel: React.FC = () => {
           </button>
         </div>
 
-        <div className="text-[11px] font-mono-tech text-[#8b9bb0] bg-[#090d11] border border-[#212c3a] rounded p-2">
-          <div>
-            Replay isolated from live TX: <span className="text-emerald-300">YES (read-only)</span> · Record:{' '}
-            {replay ? `${replay.index + (replay.total_records > 0 ? 1 : 0)} / ${replay.total_records}` : '0 / 0'}
+        <div className="space-y-1.5 text-[11px] font-mono-tech text-[#8b9bb0] bg-[#090d11] border border-[#212c3a] rounded p-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Replay isolated from live TX: <span className="text-emerald-300">YES (read-only)</span>
+            </span>
+            <span>
+              Record:{' '}
+              {replay ? `${replay.index + (replay.total_records > 0 ? 1 : 0)} / ${replay.total_records}` : '0 / 0'}
+              {replay?.duration_ms ? ` · ${(replay.duration_ms / 1000).toFixed(1)}s` : ''}
+            </span>
           </div>
+          {replay && replay.total_records > 1 && (
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, replay.total_records - 1)}
+                value={replay.index}
+                onChange={(e) =>
+                  void runAction('Seek', async () =>
+                    setReplay(await apiControlTlogReplay('seek', Number(e.target.value)))
+                  )
+                }
+                aria-label="Replay Timeline"
+                className="flex-1 accent-cyan-400"
+              />
+              <select
+                aria-label="Replay Speed"
+                value={replay.playback_speed ?? 1}
+                onChange={(e) =>
+                  void runAction('Speed', async () =>
+                    setReplay(await apiControlTlogReplay('speed', undefined, 1, Number(e.target.value)))
+                  )
+                }
+                className="bg-[#151e28] border border-[#2a3748] rounded px-1.5 py-0.5 text-slate-200"
+              >
+                <option value={0.5}>0.5x</option>
+                <option value={1}>1x</option>
+                <option value={2}>2x</option>
+                <option value={4}>4x</option>
+              </select>
+            </div>
+          )}
+          {selectedLog && (
+            <a
+              href={`/api/v1/logs/tlog/${encodeURIComponent(selectedLog)}/download`}
+              className="inline-block text-cyan-300 hover:underline"
+            >
+              Download {selectedLog}
+            </a>
+          )}
           {replay?.current_record && (
-            <div className="text-slate-300 mt-1 truncate">
+            <div className="text-slate-300 truncate">
               Last frame: {replay.current_record.msg_type} (ID {replay.current_record.msgid})
             </div>
           )}

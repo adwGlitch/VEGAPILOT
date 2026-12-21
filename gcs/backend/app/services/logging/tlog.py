@@ -234,6 +234,7 @@ class TlogReplaySession:
         self._parse_stats: dict[str, int] = {}
         self._index: int = 0
         self._state: str = "IDLE"  # IDLE | PLAYING | PAUSED | ENDED
+        self._playback_speed: float = 1.0
         self.read_only: bool = True
 
     def open(self, path: Path) -> dict[str, Any]:
@@ -243,16 +244,24 @@ class TlogReplaySession:
             self._records = records
             self._parse_stats = stats
             self._index = 0
+            self._playback_speed = 1.0
             self._state = "PAUSED" if records else "ENDED"
             return self._status_locked()
 
-    def control(self, action: str, index: Optional[int] = None, step_count: int = 1) -> dict[str, Any]:
+    def control(
+        self,
+        action: str,
+        index: Optional[int] = None,
+        step_count: int = 1,
+        speed: Optional[float] = None,
+    ) -> dict[str, Any]:
         with self._lock:
             if action == "stop":
                 self._filename = None
                 self._records = []
                 self._parse_stats = {}
                 self._index = 0
+                self._playback_speed = 1.0
                 self._state = "IDLE"
             elif action == "play" or action == "resume":
                 if self._records and self._index < len(self._records):
@@ -274,6 +283,10 @@ class TlogReplaySession:
                     self._index = min(len(self._records) - 1, self._index + max(1, int(step_count)))
                     if self._index >= len(self._records) - 1:
                         self._state = "ENDED"
+            elif action == "speed":
+                if speed is None or not (0.25 <= float(speed) <= 8.0):
+                    raise ValueError("Playback speed must be within [0.25, 8.0].")
+                self._playback_speed = float(speed)
             else:
                 raise ValueError(f"Unsupported replay action '{action}'")
             return self._status_locked()
@@ -284,8 +297,14 @@ class TlogReplaySession:
 
     def _status_locked(self) -> dict[str, Any]:
         cur = None
-        if self._records and 0 <= self._index < len(self._records):
+        total = len(self._records)
+        duration_ms = 0
+        progress = 0.0
+        if total >= 2:
+            duration_ms = max(0, int((self._records[-1].timestamp_us - self._records[0].timestamp_us) // 1000))
+        if total > 0 and 0 <= self._index < total:
             rec = self._records[self._index]
+            progress = round(self._index / max(1, total - 1), 4) if total > 1 else 1.0
             cur = {
                 "timestamp_us": rec.timestamp_us,
                 "msgid": rec.msgid,
@@ -298,7 +317,10 @@ class TlogReplaySession:
             "state": self._state,
             "filename": self._filename,
             "index": self._index,
-            "total_records": len(self._records),
+            "total_records": total,
+            "duration_ms": duration_ms,
+            "progress": progress,
+            "playback_speed": self._playback_speed,
             "parse_stats": dict(self._parse_stats),
             "current_record": cur,
         }
