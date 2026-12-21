@@ -102,6 +102,16 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_link_libraries(vegapilot_control PUBLIC vegapilot_core vegapilot_sensors vegapilot_estimator)
     target_compile_definitions(vegapilot_control PUBLIC VEGAPILOT_DESKTOP_SIL=1)
 
+    # M2-B4.3 Portable C99 flight-mode manager & supervisory controller
+    add_library(vegapilot_flight_modes STATIC
+        firmware/flight_modes/vp_mode_manager.c
+    )
+    target_include_directories(vegapilot_flight_modes PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/flight_modes
+    )
+    target_link_libraries(vegapilot_flight_modes PUBLIC vegapilot_core vegapilot_estimator vegapilot_control)
+    target_compile_definitions(vegapilot_flight_modes PUBLIC VEGAPILOT_DESKTOP_SIL=1)
+
     # Simulation shared library (.dll on Windows) for Python ctypes SIL & GCS tests
     add_library(vegapilot_sil SHARED
         firmware/core/vp_sil_api.c
@@ -123,10 +133,11 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_nav_estimator
         test_control
         test_alt_pos_control
+        test_flight_modes
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
-        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator vegapilot_control)
+        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator vegapilot_control vegapilot_flight_modes)
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
