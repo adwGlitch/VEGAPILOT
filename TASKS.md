@@ -3,25 +3,28 @@
 ## M1 Tasks — MERGED (`origin/main` @ `0d89a2d`)
 - [x] M1 firmware foundation, PR #1 safety review corrections, and merge into `origin/main`
 
-## M2-A through M2-B5.1 Tasks (`feature/m2-sensor-drivers`) — COMPLETE (Local)
-- [x] **M2-A (`ef61b38`):** Hardware research, compatibility matrix, M2 C99 driver interfaces + sim backends (`5/5` CTest, 272 assertions)
-- [x] **M2-B1 (`fa8ef53`):** Sensor processing (`vp_lpf`, `vp_imu_calib`, `vp_imu_proc`, `test_sensor_processing`: 147 assertions)
-- [x] **M2-B2 (`cc10ff2`):** Attitude estimation (`vp_quat`, `vp_ahrs`, `test_estimator`: 5432 assertions)
-- [x] **M2-B3 (`f1073cd`):** Navigation estimation (`vp_baro_proc`, `vp_gnss_proc`, `vp_nav_est`, `test_nav_estimator`: 7080 assertions)
-- [x] **M2-B4.1 (`c6910a6`):** Rate & attitude controllers (`vp_pid`, `vp_rate_ctl`, `vp_att_ctl`, `test_control`: 7312 assertions)
-- [x] **M2-B4.2 (`be5b440`):** Thrust allocator, vertical & horizontal control (`vp_thrust_alloc`, `vp_alt_ctl`, `vp_pos_ctl`, `test_alt_pos_control`: 30252 assertions)
-- [x] **M2-B4.3 (`1bcb4a0`):** Flight-mode manager & failsafe priority (`vp_mode_manager`, `test_flight_modes`: 81 assertions)
-- [x] **M2-B5.1 (`3542a6a`):** Autonomous 5-waypoint mission manager (`vp_mission`, `test_mission`: 5182 assertions)
+## M2-A through M2-B5.2 Tasks (`feature/m2-sensor-drivers @ cb4d0bb`) — COMPLETE (Local)
+- [x] M2-A driver contracts, M2-B1 sensor processing, M2-B2 Mahony AHRS, M2-B3 NavEst, M2-B4.1..B4.3 controllers + mode manager, M2-B5.1 5-WP mission manager, M2-B5.2 RTL + Controlled Landing + 6-DOF closed-loop SIL (`15/15` CTest, `24/24` pytest)
 
-## M2-B5.2 Tasks (`feature/m2-sensor-drivers`) — COMPLETE (Local)
-- [x] Implement portable C99 Return-to-Home (`vp_rtl.h/.c`: WGS-84 home validation, safe-altitude climb, lag-clamped carrot cruise, settle hover, handoff to `VP_FM_LAND`, GNSS/timeout/safety fault guards)
-- [x] Implement portable C99 Controlled Landing (`vp_land.h/.c`: align hold, two-stage descent/flare, baro-drift pushdown, sensor-agnostic touchdown debounce, M1 landed notification)
-- [x] Integrate `rtl_capable`/`land_capable` and GNSS-loss `RTL -> LAND/DEGRADED` fallback cleanly inside `vp_mode_manager.c`
-- [x] Build additive M2 SIL shared library `vegapilot_autopilot_sil.dll` + pure-Python stdlib 6-DOF SIL (`simulation/`) with wind gusts, ESC lag, 4S LiPo sag, penalty ground plane, and multi-rate sensors
-- [x] Add C suites (`test_rtl`, `test_landing`, `test_rtl_land_safety`) and Python 6-DOF suites (`tests/simulation/*`); verify `15/15` CTest (`86,682` assertions) + `24/24` pytest
-- [x] Create `documentation/M2_B5_2_RTL_LANDING_AND_SIL.md` and complete Independent Reviewer audit
+## Phase 5 Tasks (`feature/phase5-gcs`) — COMPLETE (Local)
+- [x] Define GCS architecture, REST v1 & WebSocket `schema 1.0.0` contracts, security/safety boundaries (`gcs/*.md`)
+- [x] Build SIL telemetry adapter (`SilRuntime`) binding `vegapilot_autopilot_sil.dll` + `simulation/` 6-DOF plant (`9/9` unit tests)
+- [x] Build FastAPI + SQLite (`missions`, `events`, bounded `telemetry_samples`) + WebSocket broadcaster + `vp_mission.c` WGS-84 validator + honest HTTP `501` mission upload preview boundary
+- [x] Build 12-screen dark aerospace React/TS/Tailwind/MapLibre/Chart.js frontend (`AppShell`, `ArtificialHorizon`, offline `TacticalMapCanvas` + SVG fallback, `TelemetryChart`, `MotorBarGrid`, all 12 screens)
+- [x] Execute Independent QA, Security, Adversarial (`NaN`/Inf, recursion depth, SQLi, E-STOP, WS reconnect, SQLite restart) & Live Proxy E2E (`37/37` backend pytest, `19/19` frontend Vitest, `vite build`, live Uvicorn+Vite E2E, `15/15` CTest + `24/24` root pytest regression)
+
+## Phase 6 Tasks (`feature/phase6-mavlink`) — COMPLETE (Local)
+- [x] Verify official MAVLink v2 IDs, wire formats & `CRC_EXTRA` bytes against `pymavlink 2.4.50`
+- [x] Implement portable C99 `vegapilot_comm` (`vp_ringbuf`, `vp_mavlink`, `vp_mission_proto`, `vp_comm`) with zero heap & zero warnings
+- [x] Expose additive `vp_ap_sil_mav_*` C ABI inside `vegapilot_autopilot_sil.dll` + Python `gcs/communication/` transport & mission upload/readback coordinator
+- [x] Implement binary `.tlog` recording & strictly isolated read-only replay (`gcs/backend/app/services/logging/tlog.py`) + `/api/v1/mavlink/*` & `/api/v1/logs/tlog/*` routes + `MavlinkTlogPanel`
+- [x] Verify `19/19` CTest (`86,767` assertions), `12/12` M1 integration/safety, `39/39` GCS backend pytest
+
+## Phase 6.1 Tasks (`feature/phase6-1-mission-planner`) — COMPLETE (Local)
+- [x] Integrate `<MissionUploadPanel />` into `MissionPlannerPage` with explicit confirmation gate, firmware `MISSION_ACK`, side-by-side readback comparison, and locked execution boundary
+- [x] Add bounded `MissionTransactionStore` (`50` max, idempotency keys, concurrent upload `409`, `/uploads`, `/uploads/{id}`, `/cancel`) + `heartbeat_age_ms` & transfer counters
+- [x] Add replay timeline scrubber, `playback_speed` (`0.25x–8.0x`), `duration_ms`, and `progress` to `.tlog` replay UX
+- [x] Document MAVLink v2 signing readiness (`documentation/MAVLINK_SIGNING_READINESS.md`) and verify `41/41` backend pytest, `0` TS errors / `vite build`, `21/21` frontend Vitest
 
 ## Next Pending Tasks (Awaiting Lead Authorization)
-- [ ] **Phase 5 (`VEGAPILOT GCS`):** FastAPI + WebSockets + SQLite backend (`gcs/backend/`) and 12-screen React/TS/Tailwind/MapLibre aerospace UI (`gcs/frontend/`)
-- [ ] **Phase 6 (Communication & E2E SIL Integration):** MAVLink v2 framing (`communication/`) & closed-loop SIL <-> GCS mission/telemetry control
-- [ ] **Phase 7 (Blocked on Hardware):** Confirm exact IMU, Barometer, RC receiver wire protocol, and `U9` ADC IC; implement clean-room ARIES v3 peripheral drivers
+- [ ] **Phase 7 (Blocked on Hardware):** ARIES v3 `hal_aries_v3`, UART RF driver plugging into `vp_comm_write_rx`/`vp_comm_read_tx`, concrete IMU/Baro/RC IC drivers, RV32IM size/WCET profiling, prop-free bench & supervised flight

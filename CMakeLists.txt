@@ -134,6 +134,19 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
     target_compile_definitions(vegapilot_sil PRIVATE VEGAPILOT_SIL_BUILD_DLL=1 VEGAPILOT_DESKTOP_SIL=1)
     set_target_properties(vegapilot_sil PROPERTIES PREFIX "")
 
+    # Phase 6 Portable C99 transport-independent MAVLink v2 communication layer
+    add_library(vegapilot_comm STATIC
+        firmware/communication/src/vp_ringbuf.c
+        firmware/communication/src/vp_mavlink.c
+        firmware/communication/src/vp_mission_proto.c
+        firmware/communication/src/vp_comm.c
+    )
+    target_include_directories(vegapilot_comm PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/firmware/communication/include
+    )
+    target_link_libraries(vegapilot_comm PUBLIC vegapilot_core vegapilot_estimator vegapilot_flight_modes vegapilot_navigation)
+    target_compile_definitions(vegapilot_comm PUBLIC VEGAPILOT_DESKTOP_SIL=1)
+
     # M2 Full Autopilot + RTL + Controlled Landing SIL shared library (.dll on Windows)
     add_library(vegapilot_autopilot_sil SHARED
         firmware/core/vp_autopilot_sil_api.c
@@ -147,6 +160,7 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         vegapilot_control
         vegapilot_flight_modes
         vegapilot_navigation
+        vegapilot_comm
     )
     target_compile_definitions(vegapilot_autopilot_sil PRIVATE VEGAPILOT_AP_SIL_BUILD_DLL=1 VEGAPILOT_DESKTOP_SIL=1)
     set_target_properties(vegapilot_autopilot_sil PROPERTIES PREFIX "")
@@ -170,10 +184,14 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_landing
         test_rtl_land_safety
         test_recovery_auth
+        test_ringbuf
+        test_mavlink
+        test_mission_proto
+        test_comm_link
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)
-        target_link_libraries(${t} PRIVATE vegapilot_core vegapilot_hal_sim vegapilot_drivers vegapilot_sensors vegapilot_estimator vegapilot_control vegapilot_flight_modes vegapilot_navigation)
+        target_link_libraries(${t} PRIVATE "$<LINK_GROUP:RESCAN,vegapilot_core,vegapilot_hal_sim,vegapilot_drivers,vegapilot_sensors,vegapilot_estimator,vegapilot_control,vegapilot_flight_modes,vegapilot_navigation,vegapilot_comm>")
         target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
         add_test(NAME ${t} COMMAND ${t})
     endforeach()

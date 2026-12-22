@@ -37,14 +37,19 @@ __pycache__/
 # Node / GCS frontend
 gcs/frontend/node_modules/
 gcs/frontend/.vite/
+gcs/frontend/dist/
 npm-debug.log*
 
 # Databases & runtime logs
 *.db
 *.sqlite
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 *.log
 *.tlog
+*.tlog.meta.json
+gcs/backend/tlogs/
 tests/simulation/reports/*.json
 tests/simulation/reports/*.csv
 

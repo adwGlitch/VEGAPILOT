@@ -120,4 +120,36 @@ VP_AP_SIL_API int32_t vp_ap_sil_clear_emergency_stop(void);
 
 VP_AP_SIL_API void vp_ap_sil_get_status(vp_ap_sil_status_t *out);
 
+/* Phase 6 additive MAVLink v2 byte-stream & mission ABI */
+typedef struct {
+    uint8_t link_state;
+    uint8_t gcs_heartbeat_seen;
+    uint8_t mission_proto_state;
+    uint8_t last_mission_ack;
+    uint8_t has_committed_mission;
+    uint8_t reserved[3];
+    uint32_t committed_mission_id;
+    uint32_t committed_waypoint_count;
+    uint32_t last_gcs_hb_us;
+    uint32_t rx_ring_used;
+    uint32_t rx_ring_overflow;
+    uint32_t tx_ring_used;
+    uint32_t tx_ring_overflow;
+    uint32_t rx_ok;
+    uint32_t rx_crc_err;
+    uint32_t rx_unknown_id;
+    uint32_t rx_signed_dropped;
+    uint32_t rx_seq_gaps;
+    uint32_t tx_ok;
+    uint32_t transfers_ok;
+    uint32_t transfers_failed;
+    uint32_t transfers_aborted;
+    uint32_t transfers_timed_out;
+} vp_ap_sil_mav_stats_t;
+
+VP_AP_SIL_API uint32_t vp_ap_sil_mav_write_rx(const uint8_t *data, uint32_t len);
+VP_AP_SIL_API uint32_t vp_ap_sil_mav_read_tx(uint8_t *out, uint32_t max_len);
+VP_AP_SIL_API uint32_t vp_ap_sil_mav_poll(uint32_t max_frames);
+VP_AP_SIL_API void vp_ap_sil_mav_get_stats(vp_ap_sil_mav_stats_t *out);
+
 #endif /* VP_AUTOPILOT_SIL_API_H */
