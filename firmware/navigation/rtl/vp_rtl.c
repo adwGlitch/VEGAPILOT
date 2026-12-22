@@ -444,11 +444,12 @@ static void step_final_hover_phase(
     }
 }
 
-vp_status_t vp_rtl_step(
+vp_status_t vp_rtl_step_with_safety(
     vp_rtl_mgr_t *mgr,
     uint32_t now_us,
     const vp_gnss_proc_out_t *gnss_proc_out,
     const vp_mode_inputs_t *mode_in,
+    vp_safety_ctx_t *safety_mut,
     vp_mode_mgr_t *mode_mgr,
     vp_mode_mission_status_t *mode_mission,
     vp_flight_loop_t *loop,
@@ -534,7 +535,10 @@ vp_status_t vp_rtl_step(
                 bool can_land = (mode_mission != NULL) ? mode_mission->land_capable
                                                        : (mode_in->mission != NULL && mode_in->mission->land_capable);
                 if (can_land && nav->alt_valid) {
-                    (void)vp_mode_mgr_request(mode_mgr, now_us, VP_FM_LAND, mode_in);
+                    /* P62-NC-04: Check LAND transition return value explicitly. */
+                    if (vp_mode_mgr_request(mode_mgr, now_us, VP_FM_LAND, mode_in) != VP_OK) {
+                        mgr->report.last_error = VP_RTL_ERR_LAND_UNAVAIL;
+                    }
                 }
             } else {
                 update_home_metrics(mgr, nav);
@@ -567,7 +571,10 @@ vp_status_t vp_rtl_step(
                 bool can_land = (mode_mission != NULL) ? mode_mission->land_capable
                                                        : (mode_in->mission != NULL && mode_in->mission->land_capable);
                 if (can_land && nav->alt_valid) {
-                    (void)vp_mode_mgr_request(mode_mgr, now_us, VP_FM_LAND, mode_in);
+                    /* P62-NC-04: Check LAND transition return value explicitly. */
+                    if (vp_mode_mgr_request(mode_mgr, now_us, VP_FM_LAND, mode_in) != VP_OK) {
+                        mgr->report.last_error = VP_RTL_ERR_LAND_UNAVAIL;
+                    }
                 }
             } else if (mgr->report.state == VP_RTL_CLIMB_TO_SAFE_ALT) {
                 step_climb_phase(mgr, dt_s, nav, mode_mgr);
@@ -582,6 +589,16 @@ vp_status_t vp_rtl_step(
     mgr->report.outer_sp = mode_mgr->active_sp;
     if (out_report != NULL) {
         *out_report = mgr->report;
+    }
+
+    /* P62-NC-03: Transition recovery auth RTL -> LAND BEFORE vp_mode_mgr_step()
+     * so producers_locked builds never suffer a 1-tick DEGRADED / motor-cut glitch. */
+    if (safety_mut != NULL &&
+        safety_mut->arm_state == VP_ARM_FAILSAFE_ACTIVE &&
+        safety_mut->recovery_auth == VP_REC_AUTH_RTL &&
+        (mgr->report.handoff_to_land || mgr->report.state == VP_RTL_ABORTED) &&
+        mode_mgr->status.active_mode == VP_FM_LAND) {
+        (void)vp_safety_request_recovery_land_handoff(safety_mut, now_us);
     }
 
     vp_status_t st = vp_mode_mgr_step(mode_mgr, now_us, mode_in, loop, 0.0f, motors_out, outer_out);
@@ -605,4 +622,31 @@ vp_status_t vp_rtl_step(
         *out_report = mgr->report;
     }
     return st;
+}
+
+vp_status_t vp_rtl_step(
+    vp_rtl_mgr_t *mgr,
+    uint32_t now_us,
+    const vp_gnss_proc_out_t *gnss_proc_out,
+    const vp_mode_inputs_t *mode_in,
+    vp_mode_mgr_t *mode_mgr,
+    vp_mode_mission_status_t *mode_mission,
+    vp_flight_loop_t *loop,
+    vp_motor_output_t *motors_out,
+    vp_outer_ctl_out_t *outer_out,
+    vp_rtl_report_t *out_report
+) {
+    return vp_rtl_step_with_safety(
+        mgr,
+        now_us,
+        gnss_proc_out,
+        mode_in,
+        NULL,
+        mode_mgr,
+        mode_mission,
+        loop,
+        motors_out,
+        outer_out,
+        out_report
+    );
 }

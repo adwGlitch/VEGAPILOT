@@ -568,8 +568,8 @@ vp_status_t vp_mode_mgr_step(
             if (h.land_auth && h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
                 mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
                 mgr->status.controllers_active = true;
-                if (h.pos_vel_ok && h.gnss_fresh &&
-                    mgr->active_sp.req_mode != VP_OUTER_REQ_ALT_HOLD) {
+                /* P62-NC-02: Allow POS_HOLD to resume once valid GNSS position/velocity recovers. */
+                if (h.pos_vel_ok && h.gnss_fresh) {
                     mgr->status.outer_req_mode = VP_OUTER_REQ_POS_HOLD;
                     mgr->active_sp.manual_att.yaw_rate_rps = 0.0f;
                 } else {

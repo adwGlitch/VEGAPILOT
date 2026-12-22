@@ -127,6 +127,14 @@ static void lrig_init(land_rig_t *r, float start_alt_m) {
 
     vp_land_config_t lcfg = vp_land_default_config();
     (void)vp_land_init(&r->land, &lcfg);
+
+    /* P62-SA-01 / P62-NC-01: Register & lock SH1 producers so landing uses validated AGL evidence. */
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    (void)vp_safety_register_evidence_producer(&r->safety, VP_EVID_ROLE_CAPS, &h_caps);
+    (void)vp_safety_register_evidence_producer(&r->safety, VP_EVID_ROLE_LAND, &h_land);
+    (void)vp_safety_register_evidence_producer(&r->safety, VP_EVID_ROLE_LIFTOFF, &h_lift);
+    (void)vp_safety_lock_producers(&r->safety);
+    vp_land_set_evidence_producer(&r->land, &h_land);
 }
 
 static void lrig_arm_and_seed(land_rig_t *r) {
@@ -158,6 +166,7 @@ static void lrig_arm_and_seed(land_rig_t *r) {
     r->batt = (vp_battery_sample_t){ r->t_us, 15.8f, 2.0f, 90.0f, true };
     r->gnss_m1 = (vp_gnss_sample_t){ r->t_us, r->lat0_deg, r->lon0_deg, (float)r->alt0_m, 3U, 10U, 1.0f, true };
     vp_safety_update(&r->safety, r->t_us, &r->imu, &r->batt, &r->rc, &r->gnss_m1, &att, false);
+    vp_safety_set_landed(&r->safety, true);
     (void)vp_safety_request_arm(&r->safety);
     vp_safety_set_landed(&r->safety, false);
     r->rc.throttle = 0.5f;
@@ -273,6 +282,14 @@ static vp_status_t lrig_step(
     const vp_alt_ctl_out_t *alt_out_ptr = r->loop.last_outer.alt_ctl_active
                                               ? &r->loop.last_outer.alt_out
                                               : NULL;
+    vp_land_set_agl_sample(
+        &r->land,
+        r->t_us,
+        -r->pos_ned[2] - (-r->ground_alt_m),
+        1.0f,
+        VP_CONTACT_ABSENT,
+        true
+    );
     vp_status_t lst = vp_land_step(&r->land, r->t_us, &r->safety, &r->nav_state, alt_out_ptr, rep_out);
     if (lst == VP_OK && rep_out->setpoint_valid) {
         (void)vp_flight_loop_step(
@@ -458,6 +475,12 @@ static void test_land_touchdown_bounce_and_u32_rollover(void) {
 
     vp_safety_ctx_t safety;
     vp_safety_init(&safety);
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_CAPS, &h_caps);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LAND, &h_land);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LIFTOFF, &h_lift);
+    (void)vp_safety_lock_producers(&safety);
+    vp_land_set_evidence_producer(&ctx, &h_land);
     safety.arm_state = VP_ARM_ARMED;
     vp_safety_set_landed(&safety, false);
 
@@ -516,7 +539,8 @@ static void test_land_touchdown_bounce_and_u32_rollover(void) {
     alt_out.desired_climb_mps = -0.45f;
     t_us = 0xFFFC0000U; /* Jump forward cleanly within max_step_dt_ms? No, step smoothly across boundary */
     /* Step smoothly from current t_us (~0x00130000 or near rollover): reset at 0xFFF80000U */
-    VP_ASSERT_EQ_INT(VP_OK, vp_land_init(&ctx, &cfg));
+        VP_ASSERT_EQ_INT(VP_OK, vp_land_init(&ctx, &cfg));
+    vp_land_set_evidence_producer(&ctx, &h_land);
     t_us = 0xFFF80000U; /* ~524 ms before uint32 rollover */
     nav = make_healthy_nav(t_us, 0.5f, 0.0f, true);
     VP_ASSERT_EQ_INT(VP_OK, vp_land_start(&ctx, t_us, &safety, &nav));
@@ -530,6 +554,7 @@ static void test_land_touchdown_bounce_and_u32_rollover(void) {
             alt_out.thrust.norm = 0.48f;
             alt_out.desired_climb_mps = -0.35f;
         }
+        vp_land_set_agl_sample(&ctx, t_us, (i > 45U) ? 0.05f : 0.50f, 1.0f, VP_CONTACT_ABSENT, true);
         VP_ASSERT_EQ_INT(VP_OK, vp_land_step(&ctx, t_us, &safety, &nav, &alt_out, &rep));
         if (rep.state == VP_LAND_COMPLETE) {
             break;
@@ -587,6 +612,12 @@ static void test_land_fault_abort_and_safety_lockout(void) {
 
     vp_safety_ctx_t safety;
     vp_safety_init(&safety);
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_CAPS, &h_caps);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LAND, &h_land);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LIFTOFF, &h_lift);
+    (void)vp_safety_lock_producers(&safety);
+    vp_land_set_evidence_producer(&ctx, &h_land);
     safety.arm_state = VP_ARM_ARMED;
     vp_safety_set_landed(&safety, false);
 
@@ -641,6 +672,12 @@ static void test_land_pilot_override_abort_and_restart(void) {
 
     vp_safety_ctx_t safety;
     vp_safety_init(&safety);
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_CAPS, &h_caps);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LAND, &h_land);
+    (void)vp_safety_register_evidence_producer(&safety, VP_EVID_ROLE_LIFTOFF, &h_lift);
+    (void)vp_safety_lock_producers(&safety);
+    vp_land_set_evidence_producer(&ctx, &h_land);
     safety.arm_state = VP_ARM_ARMED;
     vp_safety_set_landed(&safety, false);
 

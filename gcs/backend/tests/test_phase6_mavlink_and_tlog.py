@@ -109,8 +109,7 @@ def test_mavlink_v2_end_to_end_heartbeat_upload_readback_atomic_and_estop(tmp_pa
 
         r_up_bad = client.post(f"/api/v1/mavlink/missions/{bad_id}/upload")
         assert r_up_bad.status_code == 422
-        assert r_up_bad.json()["accepted"] is False
-        assert r_up_bad.json()["ack_name"] == "MAV_MISSION_NO_SPACE"
+        assert r_up_bad.json().get("code") == "MISSION_INVALID"
 
         r_st = client.get("/api/v1/mavlink/status").json()
         assert r_st["committed_mission_id"] == committed_id_before

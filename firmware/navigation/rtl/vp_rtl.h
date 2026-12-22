@@ -135,6 +135,20 @@ void vp_rtl_abort(
  * guards, updates outer setpoint during VP_FM_RETURN_TO_HOME, hands off cleanly to
  * VP_FM_LAND without duplicating landing trajectories, and executes vp_mode_mgr_step().
  */
+vp_status_t vp_rtl_step_with_safety(
+    vp_rtl_mgr_t *mgr,
+    uint32_t now_us,
+    const vp_gnss_proc_out_t *gnss_proc_out,
+    const vp_mode_inputs_t *mode_in,
+    vp_safety_ctx_t *safety_mut,
+    vp_mode_mgr_t *mode_mgr,
+    vp_mode_mission_status_t *mode_mission,
+    vp_flight_loop_t *loop,
+    vp_motor_output_t *motors_out,
+    vp_outer_ctl_out_t *outer_out,
+    vp_rtl_report_t *out_report
+);
+
 vp_status_t vp_rtl_step(
     vp_rtl_mgr_t *mgr,
     uint32_t now_us,

@@ -988,7 +988,8 @@ bool vp_safety_recovery_motors_allowed(const vp_safety_ctx_t *ctx) {
     if (ctx == NULL || !ctx->has_eval_time) {
         return false;
     }
-    return vp_safety_recovery_motors_allowed_at(ctx, ctx->last_eval_us);
+    /* P62-SA-02: Evaluate freshness & battery grace against live monotonic clock, not stale last_eval_us. */
+    return vp_safety_recovery_motors_allowed_at(ctx, vp_hal_micros());
 }
 
 bool vp_safety_rtl_authorized_at(const vp_safety_ctx_t *ctx, uint32_t now_us) {

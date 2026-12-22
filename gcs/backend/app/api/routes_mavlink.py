@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import threading
 import time
@@ -233,12 +234,40 @@ def _require_running_transport(service: GcsService) -> SilMavlinkTransport:
     return transport
 
 
+def _split_mavlink_v2_frames(raw_chunk: bytes) -> list[bytes]:
+    """P62-GCS-02: Split raw byte chunks into individual MAVLink v2 frames.
+
+    Preserves exact frame bytes (including 13-byte signatures when IFLAG_SIGNED
+    is set) and drops incomplete trailing fragments so one timestamp prefix is
+    always written per complete frame.
+    """
+    frames: list[bytes] = []
+    i = 0
+    n = len(raw_chunk)
+    while i < n:
+        if raw_chunk[i] != 0xFD:
+            i += 1
+            continue
+        if i + 12 > n:
+            break
+        payload_len = raw_chunk[i + 1]
+        incompat_flags = raw_chunk[i + 2]
+        sig_len = 13 if (incompat_flags & 0x01) != 0 else 0
+        frame_len = 12 + payload_len + sig_len
+        if i + frame_len > n:
+            break
+        frames.append(raw_chunk[i : i + frame_len])
+        i += frame_len
+    return frames
+
+
 def _record_raw_frames(recorder: TlogRecorder, frames: list[bytes]) -> None:
     if not recorder.is_recording or not frames:
         return
     now_us = int(time.time() * 1_000_000)
     for raw in frames:
-        recorder.write_frame(raw, timestamp_us=now_us, msg_type="MAV2")
+        for single in _split_mavlink_v2_frames(raw):
+            recorder.write_frame(single, timestamp_us=now_us, msg_type="MAV2")
 
 
 @router.get("/mavlink/status")
@@ -306,6 +335,36 @@ async def upload_mission_mavlink(
 ) -> Any:
     record = service.get_mission(mission_id)
     transport = _require_running_transport(service)
+
+    # P62-GCS-01: Server-side pre-upload safety gate (defense-in-depth; firmware still enforces).
+    sim_status = getattr(service.sil_runtime, "status", "STOPPED")
+    if sim_status == "PAUSED":
+        raise GcsApiError(409, "SIMULATION_PAUSED", "Cannot upload mission while simulation is PAUSED.")
+    if hasattr(service.sil_runtime, "get_telemetry"):
+        telem = service.sil_runtime.get_telemetry()
+        arm_st = getattr(getattr(telem, "failsafe", None), "arm_state", None)
+        if arm_st is None and hasattr(telem, "arm_state"):
+            arm_st = getattr(telem, "arm_state", None)
+        mode_name = getattr(telem, "flight_mode", None)
+        if arm_st in ("ARMED", "FAILSAFE_ACTIVE", "EMERGENCY_STOP"):
+            raise GcsApiError(
+                409,
+                "VEHICLE_STATE_BLOCKED",
+                f"Mission upload blocked while vehicle is in {arm_st}.",
+            )
+        if mode_name in ("RETURN_TO_HOME", "LAND", "EMERGENCY_STOP"):
+            raise GcsApiError(
+                409,
+                "VEHICLE_MODE_BLOCKED",
+                f"Mission upload blocked while vehicle is in {mode_name}.",
+            )
+    if not record.validation.valid:
+        raise GcsApiError(
+            422,
+            "MISSION_INVALID",
+            "Mission failed validation and cannot be uploaded.",
+        )
+
     recorder = _get_tlog_recorder(request)
     store = _get_tx_store(request)
     idem_key = payload.idempotency_key if payload is not None else request.headers.get("Idempotency-Key")
@@ -326,7 +385,9 @@ async def upload_mission_mavlink(
     raw_frames: list[bytes] = []
 
     try:
-        res = upload_mission_via_mavlink(
+        # P62-GCS-04: Offload blocking SIL MAVLink transfer so FastAPI event loop stays responsive.
+        res = await asyncio.to_thread(
+            upload_mission_via_mavlink,
             transport,
             codec,
             record.waypoints,
@@ -385,6 +446,22 @@ async def upload_mission_mavlink(
             "ack_name": res.ack_name,
         },
     )
+    # P62-GCS-03: Broadcast authoritative mission upload state (execution never fabricated).
+    if hasattr(service, "ws_manager") and hasattr(service.ws_manager, "broadcast_json"):
+        await service.ws_manager.broadcast_json(
+            {
+                "type": "mission_status",
+                "payload": {
+                    "transaction_id": tx_id,
+                    "mission_id": mission_id,
+                    "status": tx_status,
+                    "accepted": res.accepted,
+                    "uploaded_count": res.uploaded_count,
+                    "readback_verified": res.readback_verified,
+                    "firmware_execution_activated": False,
+                },
+            }
+        )
     if not res.accepted:
         return JSONResponse(status_code=422, content=body)
     return body

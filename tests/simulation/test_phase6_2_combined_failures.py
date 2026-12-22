@@ -188,11 +188,7 @@ def test_scenario_d_invalid_battery_telemetry_not_treated_as_ok_for_arming(
 def test_scenario_f_audit_p62_ms01_unsigned_non_gcs_sender_documented(
     autopilot_bridge: AutopilotSILBridge,
 ) -> None:
-    """Documents confirmed open finding P62-MS-01 (no fix applied yet per Section 11).
-
-    Currently COMMAND_LONG accepts commands from non-GCS sysid=42, compid=7.
-    When P62-MS-01 is approved and fixed, update assertion to MAV_RESULT_DENIED.
-    """
+    """Phase 6.3 regression test for P62-MS-01: unauthorized non-GCS sender is DENIED."""
     br = autopilot_bridge
     _init_healthy_grounded(br)
     mav = mavlink2.MAVLink(None, srcSystem=42, srcComponent=7)
@@ -202,5 +198,5 @@ def test_scenario_f_audit_p62_ms01_unsigned_non_gcs_sender_documented(
     msgs = _mav_tx_rx(br, bytes(cmd))
     acks = [m for m in msgs if m.get_type() == "COMMAND_ACK"]
     assert len(acks) == 1
-    # Proves P62-MS-01: unauthorized sender is NOT denied for sender identity (reaches mode check).
     assert acks[0].command == mavlink2.MAV_CMD_NAV_LAND
+    assert acks[0].result == mavlink2.MAV_RESULT_DENIED

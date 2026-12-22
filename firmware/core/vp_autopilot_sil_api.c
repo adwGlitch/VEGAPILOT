@@ -49,6 +49,9 @@ typedef struct {
     vp_comm_t comm;
     vp_rtl_mgr_t rtl;
     vp_land_ctx_t land;
+    vp_evidence_handle_t caps_handle;
+    vp_evidence_handle_t land_handle;
+    vp_evidence_handle_t liftoff_handle;
     uint32_t last_mav_hb_us;
     uint32_t last_mav_telem_us;
     uint32_t last_mav_sys_us;
@@ -92,6 +95,10 @@ typedef struct {
 static vp_ap_sil_ctx_t g_ap;
 
 static bool ap_sil_motor_auth_cb(const void *ctx) {
+    /* P62-SA-06: Enforce watchdog lockout directly inside HAL motor auth callback. */
+    if (g_ap.watchdog_forced || vp_hal_watchdog_tripped()) {
+        return false;
+    }
     return vp_safety_motors_allowed((const vp_safety_ctx_t *)ctx);
 }
 
@@ -216,6 +223,15 @@ int32_t vp_ap_sil_init(
     if (vp_land_init(&g_ap.land, &land_cfg) != VP_OK) {
         return (int32_t)VP_ERR_STATE;
     }
+
+    /* P62-NC-01: Register & lock all 3 mandatory SH1 evidence producers at init. */
+    if (vp_safety_register_evidence_producer(&g_ap.safety, VP_EVID_ROLE_CAPS, &g_ap.caps_handle) != VP_OK ||
+        vp_safety_register_evidence_producer(&g_ap.safety, VP_EVID_ROLE_LAND, &g_ap.land_handle) != VP_OK ||
+        vp_safety_register_evidence_producer(&g_ap.safety, VP_EVID_ROLE_LIFTOFF, &g_ap.liftoff_handle) != VP_OK ||
+        vp_safety_lock_producers(&g_ap.safety) != VP_OK) {
+        return (int32_t)VP_ERR_STATE;
+    }
+    vp_land_set_evidence_producer(&g_ap.land, &g_ap.land_handle);
 
     vp_mission_config_t msn_cfg = vp_mission_default_config();
     if (vp_mission_init(&g_ap.mission_mgr, &msn_cfg) != VP_OK) {
@@ -407,9 +423,52 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
         &g_ap.nav_state
     );
 
-    /* 4. M1 Safety checks: 250 Hz fast-path every step + 50 Hz full supervisor */
+    /* 4. M1 Safety checks: 250 Hz fast-path + P62-NC-01 SH1 evidence submissions + 50 Hz supervisor */
     bool wdt_tripped = g_ap.watchdog_forced || vp_hal_watchdog_tripped();
     vp_safety_fast_check(&g_ap.safety, now_us, &g_ap.imu_proc_sample, &g_ap.rc, &g_ap.attitude, wdt_tripped);
+
+    vp_recovery_caps_t caps;
+    memset(&caps, 0, sizeof(caps));
+    caps.timestamp_us = now_us;
+    caps.valid = true;
+    caps.rtl_capable = g_ap.mission_status.rtl_capable;
+    caps.home_valid = g_ap.rtl.home.valid;
+    caps.land_capable = g_ap.mission_status.land_capable;
+    caps.alt_ok = g_ap.nav_state.alt_valid;
+    caps.baro_fresh = g_ap.nav_state.baro_fresh;
+    caps.vvel_ok = g_ap.nav_state.alt_valid && isfinite(g_ap.nav_state.vertical_vel_mps);
+    caps.pos_vel_ok = g_ap.nav_state.pos_valid && g_ap.nav_state.vel_valid;
+    caps.gnss_fresh = g_ap.nav_state.gnss_fresh;
+    caps.gnss_discont_exceeded = g_ap.rtl.gnss_discont_active;
+    caps.batt_telem_valid = g_ap.batt.valid && isfinite(g_ap.batt.voltage_v);
+    caps.batt_crit = (g_ap.safety.failsafe_flags & VP_FS_LOW_BATT_CRIT) != 0U;
+    caps.batt_rtl_status = caps.batt_telem_valid
+                               ? (caps.batt_crit ? VP_BATT_ENERGY_INSUFFICIENT : VP_BATT_ENERGY_SUFFICIENT)
+                               : VP_BATT_ENERGY_UNKNOWN;
+    caps.batt_land_status = caps.batt_telem_valid
+                                ? (caps.batt_crit ? VP_BATT_ENERGY_INSUFFICIENT : VP_BATT_ENERGY_SUFFICIENT)
+                                : VP_BATT_ENERGY_UNKNOWN;
+    caps.propulsion_capable = !wdt_tripped && g_ap.imu_proc_sample.valid && g_ap.attitude.valid;
+    vp_safety_submit_recovery_caps(&g_ap.safety, now_us, &g_ap.caps_handle, &caps);
+
+    if (g_ap.nav_state.alt_valid && g_ap.nav_state.imu_fresh) {
+        vp_liftoff_evidence_t lo_ev;
+        lo_ev.timestamp_us = now_us;
+        lo_ev.valid = true;
+        lo_ev.alt_above_liftoff = (g_ap.nav_state.altitude_m > 0.35f);
+        lo_ev.vvel_above_liftoff = (g_ap.nav_state.vertical_vel_mps > 0.25f);
+        vp_safety_submit_liftoff_evidence(&g_ap.safety, now_us, &g_ap.liftoff_handle, &lo_ev);
+    }
+
+    /* Desktop-SIL synthetic AGL feed ONLY (not a physical rangefinder; Phase 7 hardware required). */
+    vp_land_set_agl_sample(
+        &g_ap.land,
+        now_us,
+        g_ap.nav_state.altitude_m,
+        1.0f,
+        VP_CONTACT_ABSENT,
+        g_ap.nav_state.alt_valid && isfinite(g_ap.nav_state.altitude_m)
+    );
 
     uint32_t age_50hz = (uint32_t)(now_us - g_ap.last_safety_50hz_us);
     if (!g_ap.has_safety_50hz || age_50hz >= VP_AP_SIL_50HZ_US) {
@@ -446,11 +505,12 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
     /* 6. AUD-09: Execute RTL + Flight Mode Manager + Inner/Outer Control Loops FIRST
      *    so LAND uses current-tick active_mode and outer_out.alt_out (never stale prior tick). */
     vp_mode_inputs_t mode_in = build_mode_inputs();
-    vp_status_t st = vp_rtl_step(
+    vp_status_t st = vp_rtl_step_with_safety(
         &g_ap.rtl,
         now_us,
         g_ap.has_gnss_out ? &g_ap.gnss_out : NULL,
         &mode_in,
+        &g_ap.safety,
         &g_ap.mode_mgr,
         &g_ap.mission_status,
         &g_ap.loop,
@@ -501,9 +561,10 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
         g_ap.land_report = g_ap.land.report;
     }
 
-    /* 8. Final fail-closed HAL PWM authorization gate */
-    if (vp_safety_motors_allowed(&g_ap.safety)) {
-        (void)vp_hal_pwm_write_us(g_ap.motors.pwm_us);
+    /* 8. Final fail-closed HAL PWM authorization gate (P62-SA-06: check write return status) */
+    if (vp_safety_motors_allowed(&g_ap.safety) &&
+        vp_hal_pwm_write_us(g_ap.motors.pwm_us) == VP_OK) {
+        /* Motors authorized & written */
     } else {
         vp_hal_pwm_disarm_all();
         vp_mixer_output_disarmed(&g_ap.motors);
@@ -914,12 +975,16 @@ uint32_t vp_ap_sil_mav_poll(uint32_t max_frames) {
     if (!g_ap.initialized) {
         return 0U;
     }
-    bool estop = (g_ap.safety.arm_state == VP_ARM_EMERGENCY_STOP);
+    /* P62-MS-02: Block mission upload/modification during E-STOP, FAILSAFE_ACTIVE, RTL, or LAND. */
+    bool upload_blocked = (g_ap.safety.arm_state == VP_ARM_EMERGENCY_STOP) ||
+                          (g_ap.safety.arm_state == VP_ARM_FAILSAFE_ACTIVE) ||
+                          (g_ap.mode_mgr.status.active_mode == VP_FM_RETURN_TO_HOME) ||
+                          (g_ap.mode_mgr.status.active_mode == VP_FM_LAND);
     return vp_comm_poll(
         &g_ap.comm,
         vp_hal_micros(),
         max_frames,
-        estop,
+        upload_blocked,
         &g_ap.mission_mgr,
         &g_ap.gnss_proc,
         &g_ap.mission_status,

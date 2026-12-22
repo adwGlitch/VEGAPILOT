@@ -183,15 +183,20 @@ uint32_t vp_comm_poll(
                                  (tgt_comp == 0U || tgt_comp == comm->compid);
                 if (addressed) {
                     uint16_t cmd = vp_mav_get_u16(msg.payload, 28U, msg.len);
-                    float params[7];
-                    for (size_t i = 0U; i < 7U; ++i) {
-                        params[i] = vp_mav_get_f32(msg.payload, i * 4U, msg.len);
+                    /* P62-MS-01: Enforce explicit trusted GCS sender policy (identity only, NOT crypto auth). */
+                    if (msg.sysid != 255U || msg.compid != 190U) {
+                        send_command_ack(comm, cmd, VP_MAV_RESULT_DENIED, msg.sysid, msg.compid);
+                    } else {
+                        float params[7];
+                        for (size_t i = 0U; i < 7U; ++i) {
+                            params[i] = vp_mav_get_f32(msg.payload, i * 4U, msg.len);
+                        }
+                        uint8_t res = VP_MAV_RESULT_UNSUPPORTED;
+                        if (cmd_cb != NULL) {
+                            res = cmd_cb(cmd_ctx, cmd, params);
+                        }
+                        send_command_ack(comm, cmd, res, msg.sysid, msg.compid);
                     }
-                    uint8_t res = VP_MAV_RESULT_UNSUPPORTED;
-                    if (cmd_cb != NULL) {
-                        res = cmd_cb(cmd_ctx, cmd, params);
-                    }
-                    send_command_ack(comm, cmd, res, msg.sysid, msg.compid);
                 }
             }
         }

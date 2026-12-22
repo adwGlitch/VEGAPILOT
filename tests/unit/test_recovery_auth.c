@@ -203,6 +203,8 @@ static void test_policy_b_liftoff_recovery_and_disarm_truth(void) {
     VP_ASSERT_TRUE(!vp_safety_motors_allowed(&ctx));
 
     /* Submit fresh valid caps -> grants RTL; normal auth remains FALSE */
+    vp_hal_sim_reset();
+    vp_hal_sim_advance_time_us(t);
     vp_recovery_caps_t caps = make_full_caps(t);
     vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
     VP_ASSERT_EQ_INT(VP_REC_AUTH_RTL, ctx.recovery_auth);
@@ -460,6 +462,8 @@ static void test_sh1_defects_and_sh2_mode_auth_separation(void) {
     VP_ASSERT_EQ_INT((int)saved_batt_start, (int)ctx.batt_unmon_land_start_us);
 
     /* SH2: vp_alt_ctl rejects unhealthy attitude unconditionally during recovery LAND */
+    vp_hal_sim_reset();
+    vp_hal_sim_advance_time_us(t);
     caps = make_full_caps(t);
     caps.rtl_capable = false;
     vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);

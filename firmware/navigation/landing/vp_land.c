@@ -333,11 +333,7 @@ vp_status_t vp_land_step(
     }
 
     if (ctx->state == VP_LAND_COMPLETE) {
-#ifdef VEGAPILOT_DESKTOP_SIL
-        if (safety != NULL && !safety->producers_locked) {
-            vp_safety_set_landed(safety, true);
-        }
-#endif
+        /* P62-SA-01: Never bypass SH1 touchdown evidence via vp_safety_set_landed(). */
         ctx->report.target_descent_mps = 0.0f;
         ctx->report.setpoint_valid = false;
         clear_outer_setpoint(&ctx->report.outer_sp);
@@ -449,6 +445,24 @@ vp_status_t vp_land_step(
         }
 
         if (touchdown_criteria_met(ctx, nav, alt_ctl_out)) {
+            if (safety->producers_locked && ctx->has_land_handle) {
+                vp_touchdown_evidence_t td_ev;
+                memset(&td_ev, 0, sizeof(td_ev));
+                td_ev.timestamp_us = now_us;
+                td_ev.valid = true;
+                td_ev.baro_channel_ok = nav->baro_fresh || nav->alt_valid;
+                td_ev.baro_td_met = (nav->altitude_m <= ctx->config.td_max_alt_m);
+                td_ev.imu_quiet_ok = nav->imu_fresh && (fabsf(nav->vertical_vel_mps) <= ctx->config.td_max_vvel_mps);
+                td_ev.thrust_floor_ok = (alt_ctl_out != NULL && alt_ctl_out->thrust.valid &&
+                                         alt_ctl_out->thrust.norm <= ctx->config.td_max_thrust_norm);
+                td_ev.agl_valid = ctx->agl_valid;
+                td_ev.agl_timestamp_us = ctx->agl_timestamp_us;
+                td_ev.agl_m = ctx->agl_m;
+                td_ev.agl_quality = ctx->agl_quality;
+                td_ev.contact_state = ctx->contact_state;
+                td_ev.producer_contradiction = false;
+                (void)vp_safety_submit_touchdown_evidence(safety, now_us, &ctx->land_handle, &td_ev);
+            }
             if (ctx->state == VP_LAND_FINAL_APPROACH) {
                 ctx->state = VP_LAND_TOUCHDOWN_CONFIRM;
                 ctx->state_enter_us = now_us;
@@ -492,11 +506,7 @@ vp_status_t vp_land_step(
                         td_ev.producer_contradiction = false;
                         (void)vp_safety_submit_touchdown_evidence(safety, now_us, &ctx->land_handle, &td_ev);
                     }
-#ifdef VEGAPILOT_DESKTOP_SIL
-                    else if (!safety->producers_locked) {
-                        vp_safety_set_landed(safety, true);
-                    }
-#endif
+                    /* P62-SA-01: Removed unlocked desktop-SIL vp_safety_set_landed() bypass. */
                     sync_report_basics(ctx);
                     if (out_report != NULL) {
                         *out_report = ctx->report;
