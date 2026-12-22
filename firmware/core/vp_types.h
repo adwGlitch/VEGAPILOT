@@ -46,8 +46,10 @@ enum {
     VP_FS_ATTITUDE_LIMIT = (1U << 6),
     VP_FS_WATCHDOG       = (1U << 7),
     VP_FS_MISSION_ABORT  = (1U << 8),
-    VP_FS_BATT_FAULT     = (1U << 9),
-    VP_FS_ATTITUDE_FAULT = (1U << 10)
+    VP_FS_BATT_FAULT       = (1U << 9),
+    VP_FS_ATTITUDE_FAULT   = (1U << 10),
+    VP_FS_LAND_TIMEOUT     = (1U << 11),
+    VP_FS_PROPULSION_FAULT = (1U << 12)
 };
 
 /* Pre-arm check bitmask (1 = passing) */

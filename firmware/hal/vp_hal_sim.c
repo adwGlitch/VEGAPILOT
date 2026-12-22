@@ -11,7 +11,10 @@ typedef struct {
     uint16_t motors_us[VP_MOTOR_COUNT];
     uint32_t pwm_write_count;
     uint32_t pwm_rejected_count;
+    uint32_t disarm_call_count;
     uint32_t watchdog_kicks;
+    uint32_t crit_depth;
+    uint32_t crit_sim_mie;
     bool watchdog_tripped;
     vp_hal_motor_auth_fn_t motor_auth_fn;
     const void *motor_auth_ctx;
@@ -31,6 +34,35 @@ void vp_hal_sim_reset(void) {
     for (uint32_t i = 0U; i < VP_MOTOR_COUNT; ++i) {
         g_sim.motors_us[i] = VP_PWM_DISARMED_US;
     }
+    g_sim.crit_sim_mie = 1U;
+}
+
+uint32_t vp_hal_critical_enter(void) {
+    uint32_t prev = g_sim.crit_sim_mie;
+    g_sim.crit_sim_mie = 0U;
+    g_sim.crit_depth++;
+    return prev;
+}
+
+void vp_hal_critical_exit(uint32_t saved_mie) {
+    if (g_sim.crit_depth > 0U) {
+        g_sim.crit_depth--;
+    }
+    if (saved_mie != 0U) {
+        g_sim.crit_sim_mie = 1U;
+    }
+}
+
+uint32_t vp_hal_sim_get_crit_depth(void) {
+    return g_sim.crit_depth;
+}
+
+uint32_t vp_hal_sim_get_sim_mie(void) {
+    return g_sim.crit_sim_mie;
+}
+
+void vp_hal_sim_set_sim_mie(uint32_t mie) {
+    g_sim.crit_sim_mie = (mie != 0U) ? 1U : 0U;
 }
 
 vp_status_t vp_hal_init(void) {
@@ -61,8 +93,10 @@ vp_status_t vp_hal_pwm_init(void) {
 }
 
 void vp_hal_pwm_set_auth_callback(vp_hal_motor_auth_fn_t fn, const void *ctx) {
+    uint32_t key = vp_hal_critical_enter();
     g_sim.motor_auth_fn = fn;
     g_sim.motor_auth_ctx = ctx;
+    vp_hal_critical_exit(key);
 }
 
 bool vp_hal_pwm_is_authorized(void) {
@@ -76,9 +110,13 @@ vp_status_t vp_hal_pwm_write_us(const uint16_t pwm_us[VP_MOTOR_COUNT]) {
     if (pwm_us == NULL) {
         return VP_ERR_INVALID_ARG;
     }
+    uint32_t key = vp_hal_critical_enter();
     if (!vp_hal_pwm_is_authorized()) {
-        vp_hal_pwm_disarm_all();
+        for (uint32_t i = 0U; i < VP_MOTOR_COUNT; ++i) {
+            g_sim.motors_us[i] = VP_PWM_DISARMED_US;
+        }
         g_sim.pwm_rejected_count++;
+        vp_hal_critical_exit(key);
         return VP_ERR_SAFETY_LOCK;
     }
     for (uint32_t i = 0U; i < VP_MOTOR_COUNT; ++i) {
@@ -91,13 +129,17 @@ vp_status_t vp_hal_pwm_write_us(const uint16_t pwm_us[VP_MOTOR_COUNT]) {
         g_sim.motors_us[i] = val;
     }
     g_sim.pwm_write_count++;
+    vp_hal_critical_exit(key);
     return VP_OK;
 }
 
 void vp_hal_pwm_disarm_all(void) {
+    uint32_t key = vp_hal_critical_enter();
     for (uint32_t i = 0U; i < VP_MOTOR_COUNT; ++i) {
         g_sim.motors_us[i] = VP_PWM_DISARMED_US;
     }
+    g_sim.disarm_call_count++;
+    vp_hal_critical_exit(key);
 }
 
 vp_status_t vp_hal_read_imu(vp_imu_sample_t *out) {
@@ -213,6 +255,10 @@ uint32_t vp_hal_sim_get_pwm_write_count(void) {
 
 uint32_t vp_hal_sim_get_pwm_rejected_count(void) {
     return g_sim.pwm_rejected_count;
+}
+
+uint32_t vp_hal_sim_get_disarm_call_count(void) {
+    return g_sim.disarm_call_count;
 }
 
 uint32_t vp_hal_sim_get_watchdog_kicks(void) {

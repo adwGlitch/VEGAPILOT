@@ -169,6 +169,7 @@ if(VEGAPILOT_TARGET STREQUAL "SIM")
         test_rtl
         test_landing
         test_rtl_land_safety
+        test_recovery_auth
     )
     foreach(t ${VP_UNIT_TESTS})
         add_executable(${t} tests/unit/${t}.c)

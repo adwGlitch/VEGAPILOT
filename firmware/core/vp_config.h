@@ -45,6 +45,18 @@
 #define VP_GNSS_MAX_HDOP          3.0f
 #define VP_MAX_SAFE_TILT_DEG      65.0f
 
+/* M2-SH1 Recovery authorization & evidence limits ([UNVALIDATED] pending bench/flight characterization) */
+#define VP_CAPS_MAX_AGE_MS             50U
+#define VP_TD_EVIDENCE_MAX_AGE_MS      50U
+#define VP_LIFTOFF_EVIDENCE_MAX_AGE_MS 50U
+#define VP_LIFTOFF_CONFIRM_MS          200U
+#define VP_TD_CONFIRM_MS               600U
+#define VP_FAULT_CLEAR_CONFIRM_MS      500U
+#define VP_BATT_UNMON_LAND_GRACE_MS    5000U
+#define VP_LAND_MAX_DURATION_MS        60000U
+#define VP_AGL_TD_MAX_M                0.25f
+#define VP_AGL_MIN_QUALITY             0.60f
+
 /* Telemetry ring buffer sizing (static SRAM budget friendly) */
 #define VP_TELEM_RING_BYTES       1024U
 
