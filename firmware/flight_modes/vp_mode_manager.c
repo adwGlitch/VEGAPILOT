@@ -151,6 +151,22 @@ static vp_mode_reason_t check_request_preconditions(
     if (!h->initialized_ctrl) {
         return VP_MODE_REASON_NAV_INVALID;
     }
+    /* AUD-01: Allow legitimate failsafe RTL -> LAND handoff without requiring normal ARMED auth */
+    if (req == VP_FM_LAND && h->recoverable_fs && (h->rtl_auth || h->land_auth)) {
+        if (!h->imu_ok) {
+            return VP_MODE_REASON_IMU_FAULT;
+        }
+        if (!h->att_ok) {
+            return VP_MODE_REASON_ATTITUDE_FAULT;
+        }
+        if (!h->alt_ok) {
+            return VP_MODE_REASON_BARO_LOSS;
+        }
+        if (!h->land_capable) {
+            return VP_MODE_REASON_UNIMPLEMENTED_CAP;
+        }
+        return VP_MODE_REASON_NONE;
+    }
     if (!h->armed) {
         return VP_MODE_REASON_NOT_ARMED;
     }
@@ -485,7 +501,8 @@ vp_status_t vp_mode_mgr_step(
         } else if ((cur == VP_FM_POSITION_HOLD || cur == VP_FM_AUTONOMOUS) &&
                    (!h.pos_vel_ok || !h.gnss_fresh)) {
             apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_GNSS_LOSS, in, loop);
-        } else if (cur == VP_FM_RETURN_TO_HOME && (!h.pos_vel_ok || !h.gnss_fresh)) {
+        } else if (cur == VP_FM_RETURN_TO_HOME && (!h.pos_vel_ok || !h.gnss_fresh || !h.rtl_capable)) {
+            /* AUD-02: Never leave VP_FM_RETURN_TO_HOME active with disabled outputs when rtl_capable drops */
             if (h.land_capable && h.alt_ok) {
                 apply_transition(mgr, now_us, VP_FM_LAND, VP_MODE_REASON_GNSS_LOSS, in, loop);
             } else {

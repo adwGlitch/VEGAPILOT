@@ -427,7 +427,31 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
         }
     }
 
-    /* 6. Coordinate Controlled Landing if active mode is VP_FM_LAND */
+    /* 6. AUD-09: Execute RTL + Flight Mode Manager + Inner/Outer Control Loops FIRST
+     *    so LAND uses current-tick active_mode and outer_out.alt_out (never stale prior tick). */
+    vp_mode_inputs_t mode_in = build_mode_inputs();
+    vp_status_t st = vp_rtl_step(
+        &g_ap.rtl,
+        now_us,
+        g_ap.has_gnss_out ? &g_ap.gnss_out : NULL,
+        &mode_in,
+        &g_ap.mode_mgr,
+        &g_ap.mission_status,
+        &g_ap.loop,
+        &g_ap.motors,
+        &g_ap.outer_out,
+        &g_ap.rtl_report
+    );
+
+    /* AUD-01: If failsafe RTL just handed off or aborted into LAND, transition safety recovery auth atomically */
+    if (g_ap.safety.arm_state == VP_ARM_FAILSAFE_ACTIVE &&
+        g_ap.safety.recovery_auth == VP_REC_AUTH_RTL &&
+        (g_ap.rtl_report.handoff_to_land || g_ap.rtl_report.state == VP_RTL_ABORTED)) {
+        (void)vp_safety_request_recovery_land_handoff(&g_ap.safety, now_us);
+    }
+
+    /* 7. Coordinate Controlled Landing using CURRENT-TICK mode & alt_ctl output */
+    active = g_ap.mode_mgr.status.active_mode;
     if (active == VP_FM_LAND) {
         if (g_ap.land.state == VP_LAND_IDLE) {
             (void)vp_land_start(&g_ap.land, now_us, &g_ap.safety, &g_ap.nav_state);
@@ -458,27 +482,6 @@ int32_t vp_ap_sil_step(uint32_t dt_us) {
                g_ap.land.state == VP_LAND_FINAL_APPROACH ||
                g_ap.land.state == VP_LAND_TOUCHDOWN_CONFIRM) {
         (void)vp_land_abort(&g_ap.land, VP_LAND_ERR_ABORTED_BY_USER);
-        g_ap.land_report = g_ap.land.report;
-    }
-
-    /* 7. Execute RTL + Flight Mode Manager + Inner/Outer Control Loops */
-    vp_mode_inputs_t mode_in = build_mode_inputs();
-    vp_status_t st = vp_rtl_step(
-        &g_ap.rtl,
-        now_us,
-        g_ap.has_gnss_out ? &g_ap.gnss_out : NULL,
-        &mode_in,
-        &g_ap.mode_mgr,
-        &g_ap.mission_status,
-        &g_ap.loop,
-        &g_ap.motors,
-        &g_ap.outer_out,
-        &g_ap.rtl_report
-    );
-
-    /* If RTL just handed off into VP_FM_LAND on this tick, start landing cleanly */
-    if (g_ap.mode_mgr.status.active_mode == VP_FM_LAND && g_ap.land.state == VP_LAND_IDLE) {
-        (void)vp_land_start(&g_ap.land, now_us, &g_ap.safety, &g_ap.nav_state);
         g_ap.land_report = g_ap.land.report;
     }
 

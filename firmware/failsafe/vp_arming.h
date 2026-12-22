@@ -131,6 +131,7 @@ typedef struct {
     uint32_t           batt_unmon_land_start_us;
     bool               land_timing_active;
     uint32_t           land_elapsed_start_us;
+    bool               land_phase_latched; /* AUD-05: Sticky LAND latch preventing LAND->NONE->RTL */
     bool               td_contact_warning;
     bool               td_contradiction_latched;
 
@@ -204,6 +205,9 @@ bool vp_safety_timestamp_fresh(uint32_t now_us, uint32_t sample_us, uint32_t max
 vp_status_t vp_safety_request_arm(vp_safety_ctx_t *ctx);
 vp_status_t vp_safety_request_disarm(vp_safety_ctx_t *ctx, bool force_emergency);
 vp_status_t vp_safety_request_mode(vp_safety_ctx_t *ctx, vp_flight_mode_t requested_mode);
+vp_status_t vp_safety_request_mode_at(vp_safety_ctx_t *ctx, uint32_t now_us, vp_flight_mode_t requested_mode);
+/* AUD-01: Explicit recovery RTL -> LAND handoff strictly within VP_ARM_FAILSAFE_ACTIVE */
+vp_status_t vp_safety_request_recovery_land_handoff(vp_safety_ctx_t *ctx, uint32_t now_us);
 void vp_safety_trigger_emergency_stop(vp_safety_ctx_t *ctx, uint32_t reason_flag);
 vp_status_t vp_safety_clear_emergency_stop(vp_safety_ctx_t *ctx);
 void vp_safety_notify_gcs_heartbeat(vp_safety_ctx_t *ctx, uint32_t now_us);

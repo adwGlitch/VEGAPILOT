@@ -172,6 +172,7 @@ static void clear_land_timers(vp_safety_ctx_t *ctx) {
     ctx->land_elapsed_start_us = 0U;
     ctx->batt_unmon_land_active = false;
     ctx->batt_unmon_land_start_us = 0U;
+    ctx->land_phase_latched = false;
 }
 
 static void evaluate_recovery_auth_locked(vp_safety_ctx_t *ctx, uint32_t now_us) {
@@ -211,8 +212,9 @@ static void evaluate_recovery_auth_locked(vp_safety_ctx_t *ctx, uint32_t now_us)
         return;
     }
 
-    /* Check RTL eligibility if not already forced down to LAND */
-    if (ctx->recovery_auth != VP_REC_AUTH_LAND && rtl_gate_holds(ctx, now_us) &&
+    /* AUD-05: Never climb back into RTL once LAND phase has been latched */
+    if (!ctx->land_phase_latched && ctx->recovery_auth != VP_REC_AUTH_LAND &&
+        rtl_gate_holds(ctx, now_us) &&
         (ctx->failsafe_flags & VP_FS_LOW_BATT_CRIT) == 0U) {
         ctx->recovery_auth = VP_REC_AUTH_RTL;
         ctx->flight_mode = VP_MODE_RTL;
@@ -222,6 +224,7 @@ static void evaluate_recovery_auth_locked(vp_safety_ctx_t *ctx, uint32_t now_us)
 
     /* Check LAND eligibility (including bounded battery telemetry grace window) */
     if (land_gate_holds_ignoring_batt_grace(ctx, now_us)) {
+        ctx->land_phase_latched = true;
         if (c->batt_land_status == VP_BATT_ENERGY_UNKNOWN || !c->batt_telem_valid) {
             ctx->failsafe_flags |= VP_FS_BATT_FAULT;
             ctx->latched_failsafes |= VP_FS_BATT_FAULT;
@@ -322,11 +325,16 @@ void vp_safety_submit_recovery_caps(
     const vp_evidence_handle_t *handle,
     const vp_recovery_caps_t *caps
 ) {
-    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
-        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_CAPS)) {
+    if (ctx == NULL) {
         return;
     }
     uint32_t key = vp_hal_critical_enter();
+    /* AUD-08: Validate lock/health/role/token inside critical section */
+    if (!ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_CAPS)) {
+        vp_hal_critical_exit(key);
+        return;
+    }
     if (caps == NULL || !caps->valid ||
         !vp_safety_timestamp_fresh(now_us, caps->timestamp_us, VP_CAPS_MAX_AGE_MS)) {
         /* SH1-D1: Revoke auth immediately WITHOUT resetting land/grace timers */
@@ -348,11 +356,16 @@ void vp_safety_submit_liftoff_evidence(
     const vp_evidence_handle_t *handle,
     const vp_liftoff_evidence_t *ev
 ) {
-    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
-        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LIFTOFF)) {
+    if (ctx == NULL) {
         return;
     }
     uint32_t key = vp_hal_critical_enter();
+    /* AUD-08: Validate lock/health/role/token inside critical section */
+    if (!ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LIFTOFF)) {
+        vp_hal_critical_exit(key);
+        return;
+    }
     if (ev == NULL || !ev->valid ||
         !vp_safety_timestamp_fresh(now_us, ev->timestamp_us, VP_LIFTOFF_EVIDENCE_MAX_AGE_MS)) {
         ctx->liftoff_timing_active = false;
@@ -385,11 +398,16 @@ bool vp_safety_submit_touchdown_evidence(
     const vp_evidence_handle_t *handle,
     const vp_touchdown_evidence_t *ev
 ) {
-    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
-        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LAND)) {
+    if (ctx == NULL) {
         return false;
     }
     uint32_t key = vp_hal_critical_enter();
+    /* AUD-08: Validate lock/health/role/token inside critical section */
+    if (!ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LAND)) {
+        vp_hal_critical_exit(key);
+        return false;
+    }
     ctx->td_contact_warning = false;
     /* SH1-D2: Do NOT clear td_contradiction_latched on every call — it remains latched */
 
@@ -799,7 +817,29 @@ bool vp_safety_can_exit_failsafe_to_armed_at(
     return false;
 }
 
-vp_status_t vp_safety_request_mode(vp_safety_ctx_t *ctx, vp_flight_mode_t requested_mode) {
+vp_status_t vp_safety_request_recovery_land_handoff(vp_safety_ctx_t *ctx, uint32_t now_us) {
+    if (ctx == NULL) {
+        return VP_ERR_INVALID_ARG;
+    }
+    uint32_t key = vp_hal_critical_enter();
+    if (ctx->arm_state != VP_ARM_FAILSAFE_ACTIVE ||
+        (ctx->recovery_auth != VP_REC_AUTH_RTL && ctx->recovery_auth != VP_REC_AUTH_LAND)) {
+        vp_hal_critical_exit(key);
+        return VP_ERR_SAFETY_LOCK;
+    }
+    /* AUD-01 & AUD-05: Atomically latch LAND phase and re-evaluate strictly under LAND gate */
+    ctx->land_phase_latched = true;
+    ctx->flight_mode = VP_MODE_LAND;
+    if (ctx->recovery_auth == VP_REC_AUTH_RTL) {
+        ctx->recovery_auth = VP_REC_AUTH_NONE;
+    }
+    evaluate_recovery_auth_locked(ctx, now_us);
+    vp_status_t st = (ctx->recovery_auth == VP_REC_AUTH_LAND) ? VP_OK : VP_ERR_SAFETY_LOCK;
+    vp_hal_critical_exit(key);
+    return st;
+}
+
+vp_status_t vp_safety_request_mode_at(vp_safety_ctx_t *ctx, uint32_t now_us, vp_flight_mode_t requested_mode) {
     if (ctx == NULL) {
         return VP_ERR_INVALID_ARG;
     }
@@ -820,8 +860,8 @@ vp_status_t vp_safety_request_mode(vp_safety_ctx_t *ctx, vp_flight_mode_t reques
 
     if (ctx->arm_state == VP_ARM_FAILSAFE_ACTIVE) {
         if (ctx->producers_locked) {
-            /* Strict SH1 F-02 guard: must pass full fault-clear debounce before exiting FAILSAFE_ACTIVE */
-            if (!vp_safety_can_exit_failsafe_to_armed_at(ctx, ctx->last_eval_us, requested_mode)) {
+            /* AUD-06: Use explicit caller now_us (never stale ctx->last_eval_us) */
+            if (!vp_safety_can_exit_failsafe_to_armed_at(ctx, now_us, requested_mode)) {
                 vp_hal_critical_exit(key);
                 return VP_ERR_SAFETY_LOCK;
             }
@@ -846,6 +886,15 @@ vp_status_t vp_safety_request_mode(vp_safety_ctx_t *ctx, vp_flight_mode_t reques
     ctx->flight_mode = requested_mode;
     vp_hal_critical_exit(key);
     return VP_OK;
+}
+
+vp_status_t vp_safety_request_mode(vp_safety_ctx_t *ctx, vp_flight_mode_t requested_mode) {
+    if (ctx == NULL) {
+        return VP_ERR_INVALID_ARG;
+    }
+    /* AUD-06: Use real monotonic clock (vp_hal_micros()) when available, avoiding stale last_eval_us */
+    uint32_t now_us = ctx->producers_locked ? vp_hal_micros() : ctx->last_eval_us;
+    return vp_safety_request_mode_at(ctx, now_us, requested_mode);
 }
 
 void vp_safety_trigger_emergency_stop(vp_safety_ctx_t *ctx, uint32_t reason_flag) {

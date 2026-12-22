@@ -8,7 +8,8 @@
 #define VP_RTL_HALF_U32_RANGE 0x80000000U
 
 static bool valid_rtl_cfg(const vp_rtl_config_t *cfg) {
-    if (cfg == NULL || cfg->max_step_dt_ms == 0U || cfg->rtl_timeout_ms == 0U) {
+    if (cfg == NULL || cfg->max_step_dt_ms == 0U || cfg->rtl_timeout_ms == 0U ||
+        cfg->max_gnss_discont_ms > (VP_RTL_HALF_U32_RANGE / 1000U)) {
         return false;
     }
     if (!isfinite(cfg->min_rtl_alt_m) || !isfinite(cfg->max_rtl_alt_m) ||
@@ -79,6 +80,8 @@ static void begin_rtl_sequence(vp_rtl_mgr_t *mgr, uint32_t now_us, const vp_nav_
     mgr->last_step_us = now_us;
     mgr->has_last_step = true;
     mgr->sub_ms_us = 0U;
+    mgr->gnss_discont_active = false;
+    mgr->gnss_discont_start_us = 0U;
 
     mgr->report.state = VP_RTL_CLIMB_TO_SAFE_ALT;
     mgr->report.last_error = VP_RTL_ERR_NONE;
@@ -194,6 +197,8 @@ void vp_rtl_reset(vp_rtl_mgr_t *mgr, vp_mode_mission_status_t *out_mode_mission)
     mgr->has_last_step = false;
     mgr->last_step_us = 0U;
     mgr->sub_ms_us = 0U;
+    mgr->gnss_discont_active = false;
+    mgr->gnss_discont_start_us = 0U;
     memset(mgr->climb_hold_ned_m, 0, sizeof(mgr->climb_hold_ned_m));
     memset(mgr->ref_pos_ned_m, 0, sizeof(mgr->ref_pos_ned_m));
     mgr->ref_alt_m = 0.0f;
@@ -322,6 +327,8 @@ void vp_rtl_abort(
     }
     mgr->has_ref = false;
     mgr->has_last_step = false;
+    mgr->gnss_discont_active = false;
+    mgr->gnss_discont_start_us = 0U;
     mgr->report.state = VP_RTL_ABORTED;
     mgr->report.last_error = (reason != VP_RTL_ERR_NONE) ? reason : VP_RTL_ERR_STATE;
     mgr->report.setpoint_valid = false;
@@ -521,7 +528,14 @@ vp_status_t vp_rtl_step(
             if ((disc_us < VP_RTL_HALF_U32_RANGE && disc_us >= (max_disc_ms * 1000U)) ||
                 mgr->report.elapsed_ms >= mgr->config.rtl_timeout_ms) {
                 mgr->gnss_discont_active = false;
+                mgr->gnss_discont_start_us = 0U;
                 vp_rtl_abort(mgr, VP_RTL_ERR_GNSS_LOSS, mode_mission);
+                /* AUD-02: Transition cleanly to LAND instead of disabling outputs mid-air */
+                bool can_land = (mode_mission != NULL) ? mode_mission->land_capable
+                                                       : (mode_in->mission != NULL && mode_in->mission->land_capable);
+                if (can_land && nav->alt_valid) {
+                    (void)vp_mode_mgr_request(mode_mgr, now_us, VP_FM_LAND, mode_in);
+                }
             } else {
                 update_home_metrics(mgr, nav);
             }

@@ -204,7 +204,42 @@ void vp_land_reset(vp_land_ctx_t *ctx) {
         return;
     }
     vp_land_config_t saved = ctx->config;
+    vp_evidence_handle_t saved_h = ctx->land_handle;
+    bool saved_has_h = ctx->has_land_handle;
     (void)vp_land_init(ctx, &saved);
+    ctx->land_handle = saved_h;
+    ctx->has_land_handle = saved_has_h;
+}
+
+void vp_land_set_evidence_producer(vp_land_ctx_t *ctx, const vp_evidence_handle_t *h_land) {
+    if (ctx == NULL) {
+        return;
+    }
+    if (h_land != NULL && h_land->registered) {
+        ctx->land_handle = *h_land;
+        ctx->has_land_handle = true;
+    } else {
+        memset(&ctx->land_handle, 0, sizeof(ctx->land_handle));
+        ctx->has_land_handle = false;
+    }
+}
+
+void vp_land_set_agl_sample(
+    vp_land_ctx_t *ctx,
+    uint32_t timestamp_us,
+    float agl_m,
+    float agl_quality,
+    vp_contact_state_t contact_state,
+    bool valid
+) {
+    if (ctx == NULL) {
+        return;
+    }
+    ctx->agl_timestamp_us = timestamp_us;
+    ctx->agl_m = agl_m;
+    ctx->agl_quality = agl_quality;
+    ctx->contact_state = contact_state;
+    ctx->agl_valid = valid;
 }
 
 vp_status_t vp_land_start(
@@ -438,8 +473,27 @@ vp_status_t vp_land_step(
                     ctx->report.setpoint_valid = false;
                     ctx->report.horiz_hold_active = false;
                     clear_outer_setpoint(&ctx->report.outer_sp);
+                    /* AUD-03: Submit validated AGL evidence through SH1 producer when locked */
+                    if (safety->producers_locked && ctx->has_land_handle) {
+                        vp_touchdown_evidence_t td_ev;
+                        memset(&td_ev, 0, sizeof(td_ev));
+                        td_ev.timestamp_us = now_us;
+                        td_ev.valid = true;
+                        td_ev.baro_channel_ok = nav->baro_fresh || nav->alt_valid;
+                        td_ev.baro_td_met = (nav->altitude_m <= ctx->config.td_max_alt_m);
+                        td_ev.imu_quiet_ok = nav->imu_fresh && (fabsf(nav->vertical_vel_mps) <= ctx->config.td_max_vvel_mps);
+                        td_ev.thrust_floor_ok = (alt_ctl_out != NULL && alt_ctl_out->thrust.valid &&
+                                                 alt_ctl_out->thrust.norm <= ctx->config.td_max_thrust_norm);
+                        td_ev.agl_valid = ctx->agl_valid;
+                        td_ev.agl_timestamp_us = ctx->agl_timestamp_us;
+                        td_ev.agl_m = ctx->agl_m;
+                        td_ev.agl_quality = ctx->agl_quality;
+                        td_ev.contact_state = ctx->contact_state;
+                        td_ev.producer_contradiction = false;
+                        (void)vp_safety_submit_touchdown_evidence(safety, now_us, &ctx->land_handle, &td_ev);
+                    }
 #ifdef VEGAPILOT_DESKTOP_SIL
-                    if (!safety->producers_locked) {
+                    else if (!safety->producers_locked) {
                         vp_safety_set_landed(safety, true);
                     }
 #endif

@@ -82,6 +82,14 @@ typedef struct {
     uint32_t state_enter_us;
     uint32_t td_start_us;
     bool td_timing_active;
+    /* AUD-03: SH1 touchdown evidence producer handle & latest AGL/contact sample */
+    vp_evidence_handle_t land_handle;
+    bool has_land_handle;
+    bool agl_valid;
+    uint32_t agl_timestamp_us;
+    float agl_m;
+    float agl_quality;
+    vp_contact_state_t contact_state;
     vp_land_report_t report;
     bool initialized;
 } vp_land_ctx_t;
@@ -89,6 +97,15 @@ typedef struct {
 vp_land_config_t vp_land_default_config(void);
 vp_status_t vp_land_init(vp_land_ctx_t *ctx, const vp_land_config_t *cfg);
 void vp_land_reset(vp_land_ctx_t *ctx);
+void vp_land_set_evidence_producer(vp_land_ctx_t *ctx, const vp_evidence_handle_t *h_land);
+void vp_land_set_agl_sample(
+    vp_land_ctx_t *ctx,
+    uint32_t timestamp_us,
+    float agl_m,
+    float agl_quality,
+    vp_contact_state_t contact_state,
+    bool valid
+);
 
 /*
  * Arms/starts a controlled landing cycle from current nav state.

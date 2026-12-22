@@ -5,6 +5,8 @@
 #include "vp_alt_ctl.h"
 #include "vp_hal.h"
 #include "vp_hal_sim.h"
+#include "vp_land.h"
+#include "vp_rtl.h"
 #include "vp_test.h"
 
 static void make_healthy_sensors(
@@ -351,12 +353,12 @@ static void test_agl_truth_table_and_f02_debounce(void) {
     t += 10000U;
     make_healthy_sensors(t, &imu, &batt, &rc, &gnss, &att);
     vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
-    VP_ASSERT_EQ_INT(VP_ERR_SAFETY_LOCK, vp_safety_request_mode(&ctx, VP_MODE_MANUAL_STABILIZE));
+    VP_ASSERT_EQ_INT(VP_ERR_SAFETY_LOCK, vp_safety_request_mode_at(&ctx, t, VP_MODE_MANUAL_STABILIZE));
 
     t += (VP_FAULT_CLEAR_CONFIRM_MS * 1000U);
     make_healthy_sensors(t, &imu, &batt, &rc, &gnss, &att);
     vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
-    VP_ASSERT_EQ_INT(VP_OK, vp_safety_request_mode(&ctx, VP_MODE_MANUAL_STABILIZE));
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_request_mode_at(&ctx, t, VP_MODE_MANUAL_STABILIZE));
     VP_ASSERT_EQ_INT(VP_ARM_ARMED, ctx.arm_state);
 }
 
@@ -479,6 +481,85 @@ static void test_sh1_defects_and_sh2_mode_auth_separation(void) {
     VP_ASSERT_EQ_INT(VP_ERR_STATE, vp_alt_ctl_step(&alt_ctl, &ctx, t, 4.0f, &nav, &alt_out));
 }
 
+static void test_aud01_to_aud08_closure(void) {
+    vp_safety_ctx_t ctx;
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    vp_imu_sample_t imu;
+    vp_battery_sample_t batt;
+    vp_rc_input_t rc;
+    vp_gnss_sample_t gnss;
+    vp_attitude_t att;
+    uint32_t t = 12000000U;
+
+    vp_safety_init(&ctx);
+    bind_all_producers(&ctx, &h_caps, &h_land, &h_lift);
+    make_healthy_sensors(t, &imu, &batt, &rc, &gnss, &att);
+    vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
+    vp_safety_set_landed(&ctx, true);
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_request_arm(&ctx));
+    vp_safety_set_landed(&ctx, false);
+
+    /* RC loss -> RTL auth (normal auth is FALSE!) */
+    rc.link_ok = false;
+    vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
+    vp_recovery_caps_t caps = make_full_caps(t);
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_RTL, ctx.recovery_auth);
+    VP_ASSERT_TRUE(!vp_safety_normal_motors_allowed(&ctx)); /* AUD-04 precondition */
+    VP_ASSERT_TRUE(vp_safety_rtl_authorized_at(&ctx, t));
+    VP_ASSERT_TRUE(!vp_safety_land_authorized_at(&ctx, t));
+
+    /* AUD-01: Failsafe RTL -> LAND handoff succeeds WITHOUT normal ARMED auth */
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_request_recovery_land_handoff(&ctx, t));
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_LAND, ctx.recovery_auth);
+    VP_ASSERT_TRUE(ctx.land_phase_latched);
+    VP_ASSERT_TRUE(vp_safety_land_authorized_at(&ctx, t));
+    VP_ASSERT_TRUE(!vp_safety_rtl_authorized_at(&ctx, t));
+
+    /* AUD-05: LAND -> NULL/stale caps -> valid RTL caps MUST NOT climb back into RTL */
+    uint32_t saved_land_start = ctx.land_elapsed_start_us;
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, NULL);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_NONE, ctx.recovery_auth);
+    VP_ASSERT_TRUE(ctx.land_phase_latched);
+    t += 10000U;
+    make_healthy_sensors(t, &imu, &batt, &rc, &gnss, &att);
+    rc.link_ok = false;
+    vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
+    caps = make_full_caps(t);
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_LAND, ctx.recovery_auth); /* stays LAND, never RTL! */
+    VP_ASSERT_EQ_INT((int)saved_land_start, (int)ctx.land_elapsed_start_us);
+
+    /* AUD-06: Stale now_us passed to vp_safety_request_mode_at() rejected */
+    VP_ASSERT_EQ_INT(
+        VP_ERR_SAFETY_LOCK,
+        vp_safety_request_mode_at(&ctx, t + ((VP_CAPS_MAX_AGE_MS + 10U) * 1000U), VP_MODE_MANUAL_STABILIZE)
+    );
+
+    /* AUD-07: vp_rtl_init rejects overflow-prone max_gnss_discont_ms; reset clears flag */
+    vp_rtl_mgr_t rtl;
+    vp_rtl_config_t rcfg = vp_rtl_default_config();
+    rcfg.max_gnss_discont_ms = 0x80000000U / 1000U + 1U;
+    VP_ASSERT_EQ_INT(VP_ERR_INVALID_ARG, vp_rtl_init(&rtl, &rcfg));
+    rcfg = vp_rtl_default_config();
+    VP_ASSERT_EQ_INT(VP_OK, vp_rtl_init(&rtl, &rcfg));
+    rtl.gnss_discont_active = true;
+    rtl.gnss_discont_start_us = 1234U;
+    vp_rtl_reset(&rtl, NULL);
+    VP_ASSERT_TRUE(!rtl.gnss_discont_active);
+    VP_ASSERT_EQ_INT(0, (int)rtl.gnss_discont_start_us);
+
+    /* AUD-03: vp_land_set_evidence_producer & vp_land_set_agl_sample compile & persist across reset */
+    vp_land_ctx_t land;
+    vp_land_config_t lcfg = vp_land_default_config();
+    VP_ASSERT_EQ_INT(VP_OK, vp_land_init(&land, &lcfg));
+    vp_land_set_evidence_producer(&land, &h_land);
+    vp_land_set_agl_sample(&land, t, 0.05f, 0.95f, VP_CONTACT_ABSENT, true);
+    VP_ASSERT_TRUE(land.has_land_handle);
+    vp_land_reset(&land);
+    VP_ASSERT_TRUE(land.has_land_handle);
+}
+
 int main(void) {
     test_boot_unknown_and_producers();
     test_policy_b_liftoff_recovery_and_disarm_truth();
@@ -486,5 +567,6 @@ int main(void) {
     test_agl_truth_table_and_f02_debounce();
     test_critical_section_nesting_and_hal_pwm();
     test_sh1_defects_and_sh2_mode_auth_separation();
+    test_aud01_to_aud08_closure();
     VP_TEST_SUMMARY("test_recovery_auth");
 }

@@ -367,7 +367,8 @@ vp_status_t vp_mission_step(
 
     /* Hard safety & essential capability monitoring during active mission */
     const vp_nav_state_t *nav = mode_in->nav;
-    bool safety_fault = (mode_in->safety == NULL) || !vp_safety_motors_allowed(mode_in->safety) ||
+    /* AUD-04: Mission requires ordinary normal authorization — never executes under recovery auth */
+    bool safety_fault = (mode_in->safety == NULL) || !vp_safety_normal_motors_allowed(mode_in->safety) ||
                         (mode_in->safety->arm_state == VP_ARM_EMERGENCY_STOP) ||
                         mode_in->watchdog_tripped ||
                         (mode_in->imu == NULL) || !mode_in->imu->valid ||
