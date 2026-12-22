@@ -169,6 +169,7 @@ vp_rtl_config_t vp_rtl_default_config(void) {
     cfg.hover_settle_ms = 1500U;
     cfg.rtl_timeout_ms = 180000U;
     cfg.max_step_dt_ms = 200U;
+    cfg.max_gnss_discont_ms = 1500U; /* [UNVALIDATED] matches gnss_dead_reckon_timeout_ms */
     return cfg;
 }
 
@@ -288,8 +289,7 @@ vp_status_t vp_rtl_start(
         return (mgr == NULL || mode_mgr == NULL || mode_in == NULL) ? VP_ERR_INVALID_ARG : VP_ERR_STATE;
     }
     if (mode_in->safety == NULL ||
-        mode_in->safety->arm_state != VP_ARM_ARMED ||
-        !vp_safety_motors_allowed(mode_in->safety)) {
+        !vp_safety_rtl_authorized_at(mode_in->safety, now_us)) {
         mgr->report.last_error = VP_RTL_ERR_SAFETY_LOCK;
         return VP_ERR_SAFETY_LOCK;
     }
@@ -464,8 +464,7 @@ vp_status_t vp_rtl_step(
 
     const vp_nav_state_t *nav = mode_in->nav;
     bool safety_fault = (mode_in->safety == NULL) ||
-                        (mode_in->safety->arm_state != VP_ARM_ARMED) ||
-                        !vp_safety_motors_allowed(mode_in->safety) ||
+                        !vp_safety_rtl_authorized_at(mode_in->safety, now_us) ||
                         mode_in->watchdog_tripped ||
                         (mode_in->imu == NULL) || !mode_in->imu->valid ||
                         (mode_in->ahrs == NULL) || !vp_ahrs_is_healthy(mode_in->ahrs, now_us);
@@ -495,11 +494,40 @@ vp_status_t vp_rtl_step(
             /* GNSS/nav loss during active RTL: abort RTL; mode_mgr transitions to LAND or DEGRADED */
             vp_rtl_abort(mgr, VP_RTL_ERR_GNSS_LOSS, mode_mission);
         } else if (gnss_proc_out != NULL && gnss_proc_out->discontinuity_detected) {
-            /* Transient GNSS jump rejected by vp_gnss_proc: freeze carrot/hover timers cleanly */
+            /* SH2: Always advance elapsed_ms during GNSS discontinuity & bound waiting interval */
+            uint32_t dt_us = mgr->has_last_step ? (now_us - mgr->last_step_us) : 0U;
+            if (!mgr->has_last_step || dt_us >= VP_RTL_HALF_U32_RANGE) {
+                dt_us = 0U;
+            } else {
+                uint32_t max_dt_us = mgr->config.max_step_dt_ms * 1000U;
+                if (dt_us > max_dt_us) {
+                    dt_us = max_dt_us;
+                }
+            }
             mgr->last_step_us = now_us;
             mgr->has_last_step = true;
-            update_home_metrics(mgr, nav);
+            mgr->sub_ms_us += dt_us;
+            mgr->report.elapsed_ms += (mgr->sub_ms_us / 1000U);
+            mgr->sub_ms_us %= 1000U;
+
+            if (!mgr->gnss_discont_active) {
+                mgr->gnss_discont_active = true;
+                mgr->gnss_discont_start_us = now_us;
+            }
+            uint32_t disc_us = now_us - mgr->gnss_discont_start_us;
+            uint32_t max_disc_ms = (mgr->config.max_gnss_discont_ms > 0U)
+                                       ? mgr->config.max_gnss_discont_ms
+                                       : 1500U;
+            if ((disc_us < VP_RTL_HALF_U32_RANGE && disc_us >= (max_disc_ms * 1000U)) ||
+                mgr->report.elapsed_ms >= mgr->config.rtl_timeout_ms) {
+                mgr->gnss_discont_active = false;
+                vp_rtl_abort(mgr, VP_RTL_ERR_GNSS_LOSS, mode_mission);
+            } else {
+                update_home_metrics(mgr, nav);
+            }
         } else if (mode_mgr->status.active_mode == VP_FM_RETURN_TO_HOME) {
+            mgr->gnss_discont_active = false;
+            mgr->gnss_discont_start_us = 0U;
             uint32_t dt_us = mgr->has_last_step ? (now_us - mgr->last_step_us) : 0U;
             if (!mgr->has_last_step || dt_us >= VP_RTL_HALF_U32_RANGE) {
                 dt_us = 0U;
@@ -545,7 +573,7 @@ vp_status_t vp_rtl_step(
     vp_status_t st = vp_mode_mgr_step(mode_mgr, now_us, mode_in, loop, 0.0f, motors_out, outer_out);
 
     /* Guarantee fail-closed motor output whenever M1 disallows motors */
-    if (safety_fault && motors_out != NULL) {
+    if ((mode_in->safety == NULL || !vp_safety_motors_allowed(mode_in->safety)) && motors_out != NULL) {
         vp_mixer_output_disarmed(motors_out);
     }
 

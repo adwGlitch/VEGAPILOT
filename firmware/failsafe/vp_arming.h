@@ -212,6 +212,11 @@ void vp_safety_notify_gcs_heartbeat(vp_safety_ctx_t *ctx, uint32_t now_us);
 bool vp_safety_normal_motors_allowed(const vp_safety_ctx_t *ctx);
 bool vp_safety_recovery_motors_allowed_at(const vp_safety_ctx_t *ctx, uint32_t now_us);
 bool vp_safety_recovery_motors_allowed(const vp_safety_ctx_t *ctx);
+/* Mode-specific authorization checks (RTL cannot run under LAND auth and vice versa) */
+bool vp_safety_rtl_authorized_at(const vp_safety_ctx_t *ctx, uint32_t now_us);
+bool vp_safety_land_authorized_at(const vp_safety_ctx_t *ctx, uint32_t now_us);
+/* Explicit reset of latched touchdown contradiction flag (e.g. operator reset or new takeoff) */
+void vp_safety_clear_td_contradiction(vp_safety_ctx_t *ctx);
 bool vp_safety_can_exit_failsafe_to_armed_at(
     const vp_safety_ctx_t *ctx,
     uint32_t now_us,

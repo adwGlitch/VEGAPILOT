@@ -131,6 +131,12 @@ vp_status_t vp_alt_ctl_step(
     if (!nav->imu_fresh || !nav->alt_valid || nav->health.state == VP_NAV_STATE_FAULT) {
         return alt_ctl_fail(ctl, VP_ERR_STATE, out);
     }
+    /* SH2: Unconditionally reject unhealthy attitude during recovery LAND */
+    if (safety->arm_state == VP_ARM_FAILSAFE_ACTIVE &&
+        safety->recovery_auth == VP_REC_AUTH_LAND &&
+        !nav->attitude_healthy) {
+        return alt_ctl_fail(ctl, VP_ERR_STATE, out);
+    }
     if (ctl->config.require_baro_fresh && !nav->baro_fresh) {
         return alt_ctl_fail(ctl, VP_ERR_STATE, out);
     }

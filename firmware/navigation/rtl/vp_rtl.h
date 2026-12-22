@@ -54,6 +54,7 @@ typedef struct {
     uint32_t hover_settle_ms;    /* Dwell at home before HANDOFF_TO_LAND (ms) */
     uint32_t rtl_timeout_ms;     /* Max total RTL duration before timeout abort (ms) */
     uint32_t max_step_dt_ms;     /* dt clamp for deterministic step integration (ms) */
+    uint32_t max_gnss_discont_ms;/* [UNVALIDATED] Max continuous GNSS discontinuity before RTL abort (ms) */
 } vp_rtl_config_t;
 
 typedef struct {
@@ -81,6 +82,8 @@ typedef struct {
     bool has_last_step;
     uint32_t last_step_us;
     uint32_t sub_ms_us;
+    bool gnss_discont_active;
+    uint32_t gnss_discont_start_us;
     vp_rtl_report_t report;
     bool initialized;
 } vp_rtl_mgr_t;

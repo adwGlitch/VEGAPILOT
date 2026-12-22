@@ -271,7 +271,7 @@ static void test_rtl_gnss_discontinuity_freezes_without_crash(void) {
     VP_ASSERT_EQ_INT(VP_RTL_CRUISE_HOME, rep.state);
     float prev_carrot_n = rep.outer_sp.desired_pos_ned_m[0];
 
-    /* Discontinuity pulse -> carrot freezes, elapsed_ms pauses */
+    /* SH2 Rev 4 fix: discontinuity pulse freezes carrot, while elapsed_ms continues advancing */
     uint32_t prev_elapsed = rep.elapsed_ms;
     r.gnss_out.discontinuity_detected = true;
     rig_refresh_sensors(&r, 20000U);
@@ -279,7 +279,7 @@ static void test_rtl_gnss_discontinuity_freezes_without_crash(void) {
     (void)vp_rtl_step(&r.rtl, r.t_us, &r.gnss_out, &in, &r.mode_mgr, &r.mission, &r.loop, &motors, &outer, &rep);
     VP_ASSERT_EQ_INT(VP_RTL_CRUISE_HOME, rep.state);
     VP_ASSERT_NEAR(prev_carrot_n, rep.outer_sp.desired_pos_ned_m[0], 1e-6f);
-    VP_ASSERT_EQ_INT((int)prev_elapsed, (int)rep.elapsed_ms);
+    VP_ASSERT_EQ_INT((int)(prev_elapsed + 20U), (int)rep.elapsed_ms);
 }
 
 static void rig_init_at(rtl_rig_t *r, uint32_t start_us) {

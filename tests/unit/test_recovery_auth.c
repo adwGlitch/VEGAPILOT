@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "vp_arming.h"
+#include "vp_alt_ctl.h"
 #include "vp_hal.h"
 #include "vp_hal_sim.h"
 #include "vp_test.h"
@@ -393,11 +394,97 @@ static void test_critical_section_nesting_and_hal_pwm(void) {
     VP_ASSERT_TRUE(vp_hal_sim_get_disarm_call_count() >= 1U);
 }
 
+static void test_sh1_defects_and_sh2_mode_auth_separation(void) {
+    vp_safety_ctx_t ctx;
+    vp_evidence_handle_t h_caps, h_land, h_lift;
+    vp_imu_sample_t imu;
+    vp_battery_sample_t batt;
+    vp_rc_input_t rc;
+    vp_gnss_sample_t gnss;
+    vp_attitude_t att;
+    uint32_t t = 9000000U;
+
+    /* SH1-D3: Unlocked producers reject evidence submission */
+    vp_safety_init(&ctx);
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_register_evidence_producer(&ctx, VP_EVID_ROLE_CAPS, &h_caps));
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_register_evidence_producer(&ctx, VP_EVID_ROLE_LAND, &h_land));
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_register_evidence_producer(&ctx, VP_EVID_ROLE_LIFTOFF, &h_lift));
+    vp_recovery_caps_t caps = make_full_caps(t);
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
+    VP_ASSERT_TRUE(!ctx.has_caps);
+
+    /* Lock now; confirm healthy */
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_lock_producers(&ctx));
+
+    /* SH1-D2: Contradiction remains LATCHED across subsequent valid candidate */
+    vp_touchdown_evidence_t td = make_td_ev(t);
+    td.agl_m = 2.0f;
+    VP_ASSERT_TRUE(!vp_safety_submit_touchdown_evidence(&ctx, t, &h_land, &td));
+    VP_ASSERT_TRUE(ctx.td_contradiction_latched);
+    td = make_td_ev(t);
+    VP_ASSERT_TRUE(!vp_safety_submit_touchdown_evidence(&ctx, t, &h_land, &td));
+    VP_ASSERT_TRUE(ctx.td_contradiction_latched); /* Still latched! */
+    vp_safety_clear_td_contradiction(&ctx);
+    VP_ASSERT_TRUE(!ctx.td_contradiction_latched);
+
+    /* Arm & enter AIRBORNE -> RC loss -> LAND auth */
+    make_healthy_sensors(t, &imu, &batt, &rc, &gnss, &att);
+    vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
+    vp_safety_set_landed(&ctx, true);
+    VP_ASSERT_EQ_INT(VP_OK, vp_safety_request_arm(&ctx));
+    vp_safety_set_landed(&ctx, false);
+
+    rc.link_ok = false;
+    vp_safety_update(&ctx, t, &imu, &batt, &rc, &gnss, &att, false);
+    caps = make_full_caps(t);
+    caps.rtl_capable = false;
+    caps.batt_telem_valid = false;
+    caps.batt_land_status = VP_BATT_ENERGY_UNKNOWN;
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_LAND, ctx.recovery_auth);
+    VP_ASSERT_TRUE(vp_safety_land_authorized_at(&ctx, t));
+    VP_ASSERT_TRUE(!vp_safety_rtl_authorized_at(&ctx, t)); /* SH2: RTL denied under LAND auth! */
+
+    /* SH1-D1: NULL/invalid/stale caps revoke auth WITHOUT resetting land/grace timers */
+    uint32_t saved_land_start = ctx.land_elapsed_start_us;
+    uint32_t saved_batt_start = ctx.batt_unmon_land_start_us;
+    VP_ASSERT_TRUE(ctx.land_timing_active);
+    VP_ASSERT_TRUE(ctx.batt_unmon_land_active);
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, NULL);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_NONE, ctx.recovery_auth);
+    VP_ASSERT_TRUE(ctx.land_timing_active);
+    VP_ASSERT_EQ_INT((int)saved_land_start, (int)ctx.land_elapsed_start_us);
+    VP_ASSERT_TRUE(ctx.batt_unmon_land_active);
+    VP_ASSERT_EQ_INT((int)saved_batt_start, (int)ctx.batt_unmon_land_start_us);
+
+    /* SH2: vp_alt_ctl rejects unhealthy attitude unconditionally during recovery LAND */
+    caps = make_full_caps(t);
+    caps.rtl_capable = false;
+    vp_safety_submit_recovery_caps(&ctx, t, &h_caps, &caps);
+    VP_ASSERT_EQ_INT(VP_REC_AUTH_LAND, ctx.recovery_auth);
+    vp_alt_ctl_t alt_ctl;
+    vp_alt_ctl_config_t alt_cfg = vp_alt_ctl_default_config();
+    VP_ASSERT_EQ_INT(VP_OK, vp_alt_ctl_init(&alt_ctl, &alt_cfg));
+    vp_nav_state_t nav;
+    memset(&nav, 0, sizeof(nav));
+    nav.timestamp_us = t;
+    nav.imu_fresh = true;
+    nav.alt_valid = true;
+    nav.baro_fresh = true;
+    nav.altitude_m = 5.0f;
+    nav.vertical_vel_mps = 0.0f;
+    nav.attitude_healthy = false;
+    nav.health.state = VP_NAV_STATE_HEALTHY;
+    vp_alt_ctl_out_t alt_out;
+    VP_ASSERT_EQ_INT(VP_ERR_STATE, vp_alt_ctl_step(&alt_ctl, &ctx, t, 4.0f, &nav, &alt_out));
+}
+
 int main(void) {
     test_boot_unknown_and_producers();
     test_policy_b_liftoff_recovery_and_disarm_truth();
     test_battery_tristate_grace_and_land_timeout();
     test_agl_truth_table_and_f02_debounce();
     test_critical_section_nesting_and_hal_pwm();
+    test_sh1_defects_and_sh2_mode_auth_separation();
     VP_TEST_SUMMARY("test_recovery_auth");
 }

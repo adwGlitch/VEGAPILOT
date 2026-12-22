@@ -7,6 +7,8 @@
 typedef struct {
     bool initialized_ctrl;
     bool armed;
+    bool rtl_auth;
+    bool land_auth;
     bool estop;
     bool recoverable_fs;
     bool watchdog;
@@ -60,7 +62,9 @@ static evaluated_health_t eval_inputs(const vp_mode_mgr_t *mgr, uint32_t now_us,
     h.watchdog = in->watchdog_tripped;
 
     if (in->safety != NULL) {
-        h.armed = vp_safety_motors_allowed(in->safety);
+        h.armed = vp_safety_normal_motors_allowed(in->safety);
+        h.rtl_auth = vp_safety_rtl_authorized_at(in->safety, now_us);
+        h.land_auth = vp_safety_land_authorized_at(in->safety, now_us);
         h.estop = (in->safety->arm_state == VP_ARM_EMERGENCY_STOP) ||
                   ((in->safety->failsafe_flags &
                     (VP_FS_WATCHDOG | VP_FS_IMU_FAULT | VP_FS_ATTITUDE_FAULT |
@@ -421,7 +425,7 @@ vp_status_t vp_mode_mgr_step(
      *   4. GNSS / navigation loss while in position-dependent modes
      *   5. Barometer / altitude loss while in altitude-dependent modes
      */
-    if (h.estop || h.watchdog || (h.armed && (!h.imu_ok || !h.att_ok))) {
+    if (h.estop || h.watchdog || ((h.armed || h.rtl_auth || h.land_auth) && (!h.imu_ok || !h.att_ok))) {
         vp_mode_reason_t r = h.watchdog ? VP_MODE_REASON_WATCHDOG
                                         : (!h.imu_ok ? VP_MODE_REASON_IMU_FAULT
                                                      : (!h.att_ok ? VP_MODE_REASON_ATTITUDE_FAULT
@@ -431,10 +435,19 @@ vp_status_t vp_mode_mgr_step(
         mgr->status.degraded = false;
     } else if (!h.armed) {
         if (h.recoverable_fs) {
-            /* M1 is in FAILSAFE_ACTIVE: check validated RTL/LAND capability; fail closed if unready */
-            if (in->safety->flight_mode == VP_MODE_RTL && h.rtl_capable && h.alt_ok && h.pos_vel_ok && h.gnss_fresh && h.home_ok) {
+            /* M1 is in FAILSAFE_ACTIVE: follow safety-granted recovery authorization strictly */
+            if (h.rtl_auth && in->safety->recovery_auth == VP_REC_AUTH_RTL &&
+                h.imu_ok && h.att_ok && h.rtl_capable && h.alt_ok && h.pos_vel_ok && h.gnss_fresh && h.home_ok) {
                 apply_transition(mgr, now_us, VP_FM_RETURN_TO_HOME, VP_MODE_REASON_RC_LOSS, in, loop);
-            } else if (h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
+            } else if (h.land_auth && in->safety->recovery_auth == VP_REC_AUTH_LAND &&
+                       h.imu_ok && h.att_ok && h.land_capable && h.alt_ok) {
+                apply_transition(mgr, now_us, VP_FM_LAND, VP_MODE_REASON_RC_LOSS, in, loop);
+            } else if (!in->safety->producers_locked &&
+                       in->safety->flight_mode == VP_MODE_RTL &&
+                       h.imu_ok && h.att_ok && h.rtl_capable && h.alt_ok && h.pos_vel_ok && h.gnss_fresh && h.home_ok) {
+                apply_transition(mgr, now_us, VP_FM_RETURN_TO_HOME, VP_MODE_REASON_RC_LOSS, in, loop);
+            } else if (!in->safety->producers_locked &&
+                       h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
                 apply_transition(mgr, now_us, VP_FM_LAND, VP_MODE_REASON_RC_LOSS, in, loop);
             } else {
                 apply_transition(mgr, now_us, VP_FM_DEGRADED, VP_MODE_REASON_UNIMPLEMENTED_CAP, in, loop);
@@ -522,7 +535,7 @@ vp_status_t vp_mode_mgr_step(
             break;
 
         case VP_FM_RETURN_TO_HOME:
-            if (h.armed && h.rtl_capable && h.home_ok && h.alt_ok && h.pos_vel_ok && h.gnss_fresh) {
+            if (h.rtl_auth && h.imu_ok && h.att_ok && h.rtl_capable && h.home_ok && h.alt_ok && h.pos_vel_ok && h.gnss_fresh) {
                 mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
                 mgr->status.outer_req_mode = VP_OUTER_REQ_POS_HOLD;
                 mgr->status.controllers_active = true;
@@ -535,7 +548,7 @@ vp_status_t vp_mode_mgr_step(
             break;
 
         case VP_FM_LAND:
-            if (h.armed && h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
+            if (h.land_auth && h.land_capable && h.alt_ok && h.att_ok && h.imu_ok) {
                 mgr->status.setpoint_owner = VP_SP_OWNER_FAILSAFE;
                 mgr->status.controllers_active = true;
                 if (h.pos_vel_ok && h.gnss_fresh &&

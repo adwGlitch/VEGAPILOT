@@ -322,16 +322,17 @@ void vp_safety_submit_recovery_caps(
     const vp_evidence_handle_t *handle,
     const vp_recovery_caps_t *caps
 ) {
-    if (ctx == NULL || !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_CAPS)) {
+    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_CAPS)) {
         return;
     }
     uint32_t key = vp_hal_critical_enter();
     if (caps == NULL || !caps->valid ||
         !vp_safety_timestamp_fresh(now_us, caps->timestamp_us, VP_CAPS_MAX_AGE_MS)) {
+        /* SH1-D1: Revoke auth immediately WITHOUT resetting land/grace timers */
         ctx->has_caps = false;
         memset(&ctx->last_caps, 0, sizeof(ctx->last_caps));
         ctx->recovery_auth = VP_REC_AUTH_NONE;
-        clear_land_timers(ctx);
         vp_hal_critical_exit(key);
         return;
     }
@@ -347,7 +348,8 @@ void vp_safety_submit_liftoff_evidence(
     const vp_evidence_handle_t *handle,
     const vp_liftoff_evidence_t *ev
 ) {
-    if (ctx == NULL || !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LIFTOFF)) {
+    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LIFTOFF)) {
         return;
     }
     uint32_t key = vp_hal_critical_enter();
@@ -383,12 +385,13 @@ bool vp_safety_submit_touchdown_evidence(
     const vp_evidence_handle_t *handle,
     const vp_touchdown_evidence_t *ev
 ) {
-    if (ctx == NULL || !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LAND)) {
+    if (ctx == NULL || !ctx->producers_locked || !ctx->producers_healthy ||
+        !handle_valid_for_role(ctx, handle, VP_EVID_ROLE_LAND)) {
         return false;
     }
     uint32_t key = vp_hal_critical_enter();
     ctx->td_contact_warning = false;
-    ctx->td_contradiction_latched = false;
+    /* SH1-D2: Do NOT clear td_contradiction_latched on every call — it remains latched */
 
     if (ev == NULL || !ev->valid ||
         !vp_safety_timestamp_fresh(now_us, ev->timestamp_us, VP_TD_EVIDENCE_MAX_AGE_MS)) {
@@ -447,6 +450,7 @@ bool vp_safety_submit_touchdown_evidence(
     if (confirmed) {
         ctx->flight_state = VP_FLIGHT_LANDED;
         ctx->landed = true;
+        ctx->td_contradiction_latched = false;
         ctx->liftoff_timing_active = false;
         ctx->liftoff_debounce_start_us = 0U;
         ctx->td_timing_active = false;
@@ -936,6 +940,37 @@ bool vp_safety_recovery_motors_allowed(const vp_safety_ctx_t *ctx) {
         return false;
     }
     return vp_safety_recovery_motors_allowed_at(ctx, ctx->last_eval_us);
+}
+
+bool vp_safety_rtl_authorized_at(const vp_safety_ctx_t *ctx, uint32_t now_us) {
+    if (ctx == NULL) {
+        return false;
+    }
+    if (vp_safety_normal_motors_allowed(ctx)) {
+        return true;
+    }
+    return (ctx->recovery_auth == VP_REC_AUTH_RTL) &&
+           vp_safety_recovery_motors_allowed_at(ctx, now_us);
+}
+
+bool vp_safety_land_authorized_at(const vp_safety_ctx_t *ctx, uint32_t now_us) {
+    if (ctx == NULL) {
+        return false;
+    }
+    if (vp_safety_normal_motors_allowed(ctx)) {
+        return true;
+    }
+    return (ctx->recovery_auth == VP_REC_AUTH_LAND) &&
+           vp_safety_recovery_motors_allowed_at(ctx, now_us);
+}
+
+void vp_safety_clear_td_contradiction(vp_safety_ctx_t *ctx) {
+    if (ctx == NULL) {
+        return;
+    }
+    uint32_t key = vp_hal_critical_enter();
+    ctx->td_contradiction_latched = false;
+    vp_hal_critical_exit(key);
 }
 
 bool vp_safety_motors_allowed(const vp_safety_ctx_t *ctx) {

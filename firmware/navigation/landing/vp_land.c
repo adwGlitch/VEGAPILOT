@@ -216,7 +216,7 @@ vp_status_t vp_land_start(
     if (ctx == NULL || !ctx->initialized) {
         return (ctx == NULL) ? VP_ERR_INVALID_ARG : VP_ERR_STATE;
     }
-    if (safety == NULL || !vp_safety_motors_allowed(safety)) {
+    if (safety == NULL || !vp_safety_land_authorized_at(safety, now_us)) {
         ctx->last_error = VP_LAND_ERR_SAFETY_LOCK;
         sync_report_basics(ctx);
         return VP_ERR_SAFETY_LOCK;
@@ -298,9 +298,11 @@ vp_status_t vp_land_step(
     }
 
     if (ctx->state == VP_LAND_COMPLETE) {
-        if (safety != NULL) {
+#ifdef VEGAPILOT_DESKTOP_SIL
+        if (safety != NULL && !safety->producers_locked) {
             vp_safety_set_landed(safety, true);
         }
+#endif
         ctx->report.target_descent_mps = 0.0f;
         ctx->report.setpoint_valid = false;
         clear_outer_setpoint(&ctx->report.outer_sp);
@@ -321,7 +323,7 @@ vp_status_t vp_land_step(
         return VP_ERR_STATE;
     }
 
-    if (safety == NULL || !vp_safety_motors_allowed(safety)) {
+    if (safety == NULL || !vp_safety_land_authorized_at(safety, now_us)) {
         return abort_landing(ctx, VP_LAND_ERR_SAFETY_LOCK, VP_ERR_SAFETY_LOCK, out_report);
     }
 
@@ -436,7 +438,11 @@ vp_status_t vp_land_step(
                     ctx->report.setpoint_valid = false;
                     ctx->report.horiz_hold_active = false;
                     clear_outer_setpoint(&ctx->report.outer_sp);
-                    vp_safety_set_landed(safety, true);
+#ifdef VEGAPILOT_DESKTOP_SIL
+                    if (!safety->producers_locked) {
+                        vp_safety_set_landed(safety, true);
+                    }
+#endif
                     sync_report_basics(ctx);
                     if (out_report != NULL) {
                         *out_report = ctx->report;
