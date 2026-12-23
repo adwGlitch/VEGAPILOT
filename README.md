@@ -137,7 +137,7 @@ The Phase 6.4 Desktop SIL qualification baseline recorded:
 | 6-DOF SIL tests | 18/18 passed |
 | GCS backend tests | 41/41 passed |
 | GCS frontend tests | 21/21 passed |
-| TypeScript errors | 0 |
+| TypeScript errors | 00 |
 | Firmware heap-allocation audit | 0 detected allocations |
 
 These results apply to the recorded desktop software baseline and its tested environment.
